@@ -113,6 +113,29 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
         }
         return mileageData
     }
+
+    // DatabaseHelper.kt
+    fun getMileageDataForVehicle(vehicleName: String): List<Pair<String, Float>> {
+        val entries = getAllEntries()
+            .filter { it.vehicle == vehicleName }
+            .sortedBy { it.date } // ensure chronological order
+
+        val mileageData = mutableListOf<Pair<String, Float>>()
+
+        for (i in 0 until entries.size) {
+            val currentEntry = entries[i]
+            //val previousEntry = entries[i - 1]
+
+            val milesDriven = currentEntry.miles// - previousEntry.miles
+            val gallonsUsed = currentEntry.gallons
+
+            if (gallonsUsed > 0) {
+                val mpg = (milesDriven / gallonsUsed).toFloat()
+                mileageData.add(Pair(currentEntry.date, mpg))
+            }
+        }
+        return mileageData
+    }
 }
 
 data class FillUp(

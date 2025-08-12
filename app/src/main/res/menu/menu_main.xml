@@ -11,7 +11,7 @@
         android:icon="@drawable/ic_settings"
         app:showAsAction="ifRoom" />
 
-    <!-- Manage submenu with folder icon -->
+    <!-- Manage submenu -->
     <item
         android:id="@+id/action_manage"
         android:title="Manage"
@@ -30,7 +30,35 @@
                 android:title="@string/reset"
                 android:orderInCategory="202"
                 app:showAsAction="never" />
+
+            <item
+                android:id="@+id/action_export"
+                android:title="Export Data"
+                android:orderInCategory="203"
+                app:showAsAction="never" />
+
+            <item
+                android:id="@+id/action_import"
+                android:title="Import Data"
+                android:orderInCategory="204"
+                app:showAsAction="never" />
         </menu>
     </item>
 
-</menu>
+    <!-- Analyze submenu -->
+    <item
+        android:id="@+id/action_analyze"
+        android:title="Analyze"
+        android:orderInCategory="300"
+        android:icon="@drawable/ic_chart_line"
+    app:showAsAction="never">
+    <menu>
+        <item
+            android:id="@+id/action_view_graph"
+            android:title="View MPG Graph"
+            android:orderInCategory="301"
+            app:showAsAction="never" />
+    </menu>
+</item>
+
+    </menu>
