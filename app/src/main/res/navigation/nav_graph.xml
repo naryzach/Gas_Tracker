@@ -14,15 +14,19 @@
         <action
             android:id="@+id/action_FirstFragment_to_EntriesFragment"
             app:destination="@id/EntriesFragment" />
+        <action
+            android:id="@+id/action_FirstFragment_to_SettingsFragment"
+            app:destination="@id/SettingsFragment" />
     </fragment>
+
     <fragment
         android:id="@+id/EntriesFragment"
         android:name="com.example.gastracker.EntriesFragment"
         android:label="@string/second_fragment_label"
-        tools:layout="@layout/fragment_entries">
+        tools:layout="@layout/fragment_entries" />
 
-        <action
-            android:id="@+id/action_EntriesFragment_to_FirstFragment"
-            app:destination="@id/FirstFragment" />
-    </fragment>
+    <fragment
+        android:id="@+id/SettingsFragment"
+        android:name="com.example.gastracker.SettingsFragment"
+        android:label="Settings" />
 </navigation>

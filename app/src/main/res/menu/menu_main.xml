@@ -2,19 +2,35 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     tools:context="com.example.gastracker.MainActivity">
+
+    <!-- Settings icon in toolbar -->
     <item
         android:id="@+id/action_settings"
         android:orderInCategory="100"
         android:title="@string/action_settings"
-        app:showAsAction="never" />
+        android:icon="@drawable/ic_settings"
+        app:showAsAction="ifRoom" />
+
+    <!-- Manage submenu with folder icon -->
     <item
-        android:id="@+id/action_data"
-        android:orderInCategory="100"
-        android:title="Data"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_reset"
-        android:orderInCategory="100"
-        android:title="@string/reset"
-        app:showAsAction="never" />
+        android:id="@+id/action_manage"
+        android:title="Manage"
+        android:orderInCategory="200"
+        android:icon="@drawable/ic_folder"
+        app:showAsAction="never">
+        <menu>
+            <item
+                android:id="@+id/action_data"
+                android:title="Data"
+                android:orderInCategory="201"
+                app:showAsAction="never" />
+
+            <item
+                android:id="@+id/action_reset"
+                android:title="@string/reset"
+                android:orderInCategory="202"
+                app:showAsAction="never" />
+        </menu>
+    </item>
+
 </menu>

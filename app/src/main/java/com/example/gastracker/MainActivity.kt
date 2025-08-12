@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem) = when (item.itemId) {
         R.id.action_settings -> {
-            // User chooses the "Settings" item. Show the app settings UI.
+            navController.navigate(R.id.SettingsFragment)
             true
         }
 
