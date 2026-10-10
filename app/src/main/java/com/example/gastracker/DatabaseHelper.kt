@@ -4,9 +4,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.content.ContentValues
-import android.database.Cursor
-import android.util.Log
-import java.io.File
 
 class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
@@ -29,8 +26,6 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
                 "$COLUMN_MILES DOUBLE," +
                 "$COLUMN_PRICE DOUBLE," +
                 "$COLUMN_DATE TEXT)"
-
-        private const val SQL_DELETE_TABLE = "DROP TABLE IF EXISTS $TABLE_NAME"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -38,104 +33,85 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL(SQL_DELETE_TABLE)
-        onCreate(db)
+        // Never drop the table here: it holds the user's only copy of their fill-ups.
+        // For each schema change, bump DATABASE_VERSION and add a step such as:
+        //   if (oldVersion < 2) db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN ...")
     }
 
+    /** Deletes every fill-up. */
     fun reset() {
-        val db = this.writableDatabase
-        db.execSQL(SQL_DELETE_TABLE)
-        db.execSQL(SQL_CREATE_TABLE)
-        //db.close()
+        writableDatabase.delete(TABLE_NAME, null, null)
+    }
+
+    private fun FillUp.toValues() = ContentValues().apply {
+        put(COLUMN_VEHICLE, vehicle)
+        put(COLUMN_GALLON, gallons)
+        put(COLUMN_MILES, miles)
+        put(COLUMN_PRICE, price)
+        put(COLUMN_DATE, date)
     }
 
     fun insertContent(vehicle: String, gallons: Double, miles: Double, price: Double, date: String): Boolean {
-        val db = writableDatabase
-        val values = ContentValues().apply {
-            put(COLUMN_VEHICLE, vehicle)
-            put(COLUMN_GALLON, gallons)
-            put(COLUMN_MILES, miles)
-            put(COLUMN_PRICE, price)
-            put(COLUMN_DATE, date)
-        }
-        val result = db.insert(TABLE_NAME, null, values)
+        val result = writableDatabase.insert(TABLE_NAME, null, FillUp(0, vehicle, gallons, miles, price, date).toValues())
         return result != -1L // If result is -1, insert failed
     }
 
-    fun deleteEntry(entryId: Int) {
-        val db= writableDatabase
-        db.delete(TABLE_NAME, "$COLUMN_ID = ?", arrayOf(entryId.toString()))
-        db.close()
+    /** Inserts all [entries] in a single transaction. Returns how many were stored. */
+    fun insertAll(entries: List<FillUp>): Int {
+        val db = writableDatabase
+        var inserted = 0
+        db.beginTransaction()
+        try {
+            for (entry in entries) {
+                if (db.insert(TABLE_NAME, null, entry.toValues()) != -1L) inserted++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return inserted
     }
 
+    fun deleteEntry(entryId: Int) {
+        writableDatabase.delete(TABLE_NAME, "$COLUMN_ID = ?", arrayOf(entryId.toString()))
+    }
+
+    /** All fill-ups, oldest first (ties broken by the order they were added). */
     fun getAllEntries(): List<FillUp> {
-        val db = readableDatabase
         val projection = arrayOf(COLUMN_ID, COLUMN_VEHICLE, COLUMN_GALLON, COLUMN_MILES, COLUMN_PRICE, COLUMN_DATE)
-        val cursor: Cursor = db.query(
-            TABLE_NAME,
-            projection,
-            null,
-            null,
-            null,
-            null,
-            null
-        )
-
         val fillUps = mutableListOf<FillUp>()
-        with(cursor) {
-            while (moveToNext()) {
-                val id = getInt(getColumnIndexOrThrow(COLUMN_ID))
-                val vehicle = getString(getColumnIndexOrThrow(COLUMN_VEHICLE))
-                val gallons = getDouble(getColumnIndexOrThrow(COLUMN_GALLON))
-                val miles = getDouble(getColumnIndexOrThrow(COLUMN_MILES))
-                val price = getDouble(getColumnIndexOrThrow(COLUMN_PRICE))
-                val date = getString(getColumnIndexOrThrow(COLUMN_DATE))
-
-                Log.d("DatabaseHelper", "FillUp: $id, $vehicle, $gallons, $miles, $price, $date")
-                fillUps.add(FillUp(id, vehicle, gallons, miles, price, date))
+        readableDatabase.query(
+            TABLE_NAME, projection, null, null, null, null,
+            "$COLUMN_DATE ASC, $COLUMN_ID ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                fillUps.add(
+                    FillUp(
+                        id = cursor.getInt(cursor.getColumnIndexOrThrow(COLUMN_ID)),
+                        vehicle = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_VEHICLE)) ?: "",
+                        gallons = cursor.getDouble(cursor.getColumnIndexOrThrow(COLUMN_GALLON)),
+                        miles = cursor.getDouble(cursor.getColumnIndexOrThrow(COLUMN_MILES)),
+                        price = cursor.getDouble(cursor.getColumnIndexOrThrow(COLUMN_PRICE)),
+                        date = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_DATE)) ?: ""
+                    )
+                )
             }
         }
-        cursor.close()
-        Log.d("DatabaseHelper", "FillUps size: ${fillUps.size}")
         return fillUps
     }
 
-    fun getMileageData(): List<Pair<String, Float>> {
-        val entries = getAllEntries()
-        val mileageData = mutableListOf<Pair<String, Float>>()
-        for (i in 1 until entries.size) {
-            val currentEntry = entries[i]
-            val previousEntry = entries[i - 1]
-            val milesDriven = currentEntry.miles - previousEntry.miles
-            val gallonsUsed = currentEntry.gallons
-            val mpg = (milesDriven / gallonsUsed).toFloat()
-            mileageData.add(Pair(currentEntry.date, mpg))
-        }
-        return mileageData
-    }
+    /** Names of every vehicle that has at least one fill-up. */
+    fun getVehicleNames(): List<String> =
+        getAllEntries().map { it.vehicle }.distinct()
 
-    // DatabaseHelper.kt
-    fun getMileageDataForVehicle(vehicleName: String): List<Pair<String, Float>> {
-        val entries = getAllEntries()
-            .filter { it.vehicle == vehicleName }
-            .sortedBy { it.date } // ensure chronological order
-
-        val mileageData = mutableListOf<Pair<String, Float>>()
-
-        for (i in 0 until entries.size) {
-            val currentEntry = entries[i]
-            //val previousEntry = entries[i - 1]
-
-            val milesDriven = currentEntry.miles// - previousEntry.miles
-            val gallonsUsed = currentEntry.gallons
-
-            if (gallonsUsed > 0) {
-                val mpg = (milesDriven / gallonsUsed).toFloat()
-                mileageData.add(Pair(currentEntry.date, mpg))
-            }
-        }
-        return mileageData
-    }
+    /**
+     * MPG for each of a vehicle's fill-ups, oldest first, as (date, mpg) pairs.
+     * "Miles" is the distance driven on that tank, so a fill-up with 0 miles has no MPG and is skipped.
+     */
+    fun getMileageDataForVehicle(vehicleName: String): List<Pair<String, Float>> =
+        getAllEntries()
+            .filter { it.vehicle == vehicleName && it.gallons > 0 && it.miles > 0 }
+            .map { Pair(it.date, (it.miles / it.gallons).toFloat()) }
 }
 
 data class FillUp(

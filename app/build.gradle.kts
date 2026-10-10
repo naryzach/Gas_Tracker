@@ -18,6 +18,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the real app (own data, own icon) instead of trying to replace it.
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

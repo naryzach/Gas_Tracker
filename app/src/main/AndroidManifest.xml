@@ -22,7 +22,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".MileageGraphActivity"
-            android:exported="true" />
+            android:exported="false" />
     </application>
 
 </manifest>

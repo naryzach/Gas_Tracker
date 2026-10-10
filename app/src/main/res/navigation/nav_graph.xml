@@ -26,6 +26,12 @@
         tools:layout="@layout/fragment_entries" />
 
     <fragment
+        android:id="@+id/StatsFragment"
+        android:name="com.example.gastracker.StatsFragment"
+        android:label="@string/stats_label"
+        tools:layout="@layout/fragment_stats" />
+
+    <fragment
         android:id="@+id/SettingsFragment"
         android:name="com.example.gastracker.SettingsFragment"
         android:label="Settings" />

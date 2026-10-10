@@ -54,9 +54,15 @@
     app:showAsAction="never">
     <menu>
         <item
+            android:id="@+id/action_view_stats"
+            android:title="Stats Summary"
+            android:orderInCategory="301"
+            app:showAsAction="never" />
+
+        <item
             android:id="@+id/action_view_graph"
             android:title="View MPG Graph"
-            android:orderInCategory="301"
+            android:orderInCategory="302"
             app:showAsAction="never" />
     </menu>
 </item>

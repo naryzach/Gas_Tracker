@@ -6,7 +6,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-class EntriesAdapter(private val entries: List<FillUp>, private val onEntryClickListener: OnEntryClickListener) : RecyclerView.Adapter<EntriesAdapter.EntryViewHolder>() {
+class EntriesAdapter(private var entries: List<FillUp>, private val onEntryClickListener: OnEntryClickListener) : RecyclerView.Adapter<EntriesAdapter.EntryViewHolder>() {
     // ViewHolder class to hold item views
     class EntryViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val vehicleSpinnerView: TextView = view.findViewById(R.id.vehicleSpinner)
@@ -59,5 +59,11 @@ class EntriesAdapter(private val entries: List<FillUp>, private val onEntryClick
     // Returns the total count of items in the list
     override fun getItemCount(): Int {
         return entries.size
+    }
+
+    // Swaps in a fresh list (e.g. after a delete or import) and redraws
+    fun setEntries(newEntries: List<FillUp>) {
+        entries = newEntries
+        notifyDataSetChanged()
     }
 }

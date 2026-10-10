@@ -15,4 +15,11 @@
     <string name="reset">Reset</string>
 
     <string name="date_format">%d-%02d-%02d</string>
+    <string name="mpg_format">%.1f MPG</string>
+    <string name="mpg_none">No MPG (0 miles)</string>
+    <string name="entries_empty">No fill-ups yet.\nAdd one from the home screen.</string>
+    <string name="stats_label">Stats Summary</string>
+    <string name="stats_all_vehicles">All vehicles</string>
+    <string name="stats_empty">No stats yet.\nAdd a fill-up from the home screen.</string>
+    <string name="graph_no_data">Not enough data to graph yet.\nAdd a fill-up with miles driven.</string>
 </resources>

@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.example.gastracker.databinding.FragmentEntriesBinding
 
 /**
@@ -23,7 +22,6 @@ class EntriesFragment : Fragment() {
     private val binding get() = _binding!!
 
     private lateinit var dbHelper: DatabaseHelper
-    private lateinit var recyclerView: RecyclerView
     private lateinit var adapter: EntriesAdapter
 
     override fun onCreateView(
@@ -31,59 +29,42 @@ class EntriesFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View {
         _binding = FragmentEntriesBinding.inflate(inflater, container, false)
-        val view = binding.root
-
-        recyclerView = view.findViewById(R.id.recyclerView)
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
 
         dbHelper = DatabaseHelper(requireContext())
-        val entries = dbHelper.getAllEntries() // Implement this method in DatabaseHelper
+        adapter = EntriesAdapter(emptyList(), object : EntriesAdapter.OnEntryClickListener {
+            override fun onEntryClick(entry: FillUp) {
+                showConfirmationDialog(entry)
+            }
+        })
+        binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        binding.recyclerView.adapter = adapter
 
-        if (entries.isNotEmpty()) {
-            adapter = EntriesAdapter(entries, object : EntriesAdapter.OnEntryClickListener {
-                override fun onEntryClick(entry: FillUp) {
-                    showConfirmationDialog(entry)
-                }
-
-                private fun showConfirmationDialog(entry: FillUp) {
-                    val builder = AlertDialog.Builder(requireContext())
-                    builder.setTitle("Delete Entry")
-                    builder.setMessage("Are you sure you want to delete this entry?")
-                    builder.setPositiveButton("Yes") { dialog, _ ->
-                        deleteEntry(entry)
-                        dialog.dismiss()
-                    }
-                    builder.setNegativeButton("No") { dialog, _ ->
-                        dialog.dismiss()
-                    }
-                    val dialog = builder.create()
-                    dialog.show()
-                }
-
-                private fun deleteEntry(entry: FillUp) {
-                    dbHelper.deleteEntry(entry.id)
-                    val updatedEntries = entries.toMutableList()
-                    updatedEntries.remove(entry)
-                    adapter = EntriesAdapter(updatedEntries, this)
-                    recyclerView.adapter = adapter
-                    Toast.makeText(requireContext(), "Entry deleted", Toast.LENGTH_SHORT).show()
-                }
-
-            })
-            recyclerView.adapter = adapter
-        } else {
-            // Handle empty state (e.g., show a message or placeholder)
-            //binding.emptyStateTextView.visibility = View.VISIBLE
-        }
-        return view
+        reload()
+        return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
+    /** Re-reads the fill-ups from the database, newest first. */
+    fun reload() {
+        val b = _binding ?: return
+        val entries = dbHelper.getAllEntries().asReversed()
+        adapter.setEntries(entries)
+        b.emptyState.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+    }
 
-        //binding.buttonSecond.setOnClickListener {
-        //    findNavController().navigate(R.id.action_EntriesFragment_to_FirstFragment)
-        //}
+    private fun showConfirmationDialog(entry: FillUp) {
+        val builder = AlertDialog.Builder(requireContext())
+        builder.setTitle("Delete Entry")
+        builder.setMessage("Delete the ${entry.vehicle} fill-up from ${entry.date}?")
+        builder.setPositiveButton("Yes") { dialog, _ ->
+            dbHelper.deleteEntry(entry.id)
+            reload()
+            Toast.makeText(requireContext(), "Entry deleted", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+        builder.setNegativeButton("No") { dialog, _ ->
+            dialog.dismiss()
+        }
+        builder.create().show()
     }
 
     override fun onDestroyView() {

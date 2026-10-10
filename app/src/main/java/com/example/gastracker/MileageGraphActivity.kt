@@ -19,17 +19,23 @@ class MileageGraphActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mileage_graph)
 
-        dbHelper = DatabaseHelper(this)
-        lineChart = findViewById(R.id.lineChart)
-
         val selectedVehicle = intent.getStringExtra("selectedVehicle")
-        if (selectedVehicle != null) {
-            val mileageData = dbHelper.getMileageDataForVehicle(selectedVehicle)
-            setupGraph(mileageData, selectedVehicle)
+        if (selectedVehicle == null) {
+            finish()
+            return
         }
 
-        val graphTitle = findViewById<TextView>(R.id.graphTitle)
-        graphTitle.text = "Mileage Over Time - $selectedVehicle"
+        dbHelper = DatabaseHelper(this)
+        lineChart = findViewById(R.id.lineChart)
+        lineChart.setNoDataText(getString(R.string.graph_no_data))
+
+        findViewById<TextView>(R.id.graphTitle).text = "Mileage Over Time - $selectedVehicle"
+
+        val mileageData = dbHelper.getMileageDataForVehicle(selectedVehicle)
+        // With no points, leave the chart without data so it shows the "no data" message.
+        if (mileageData.isNotEmpty()) {
+            setupGraph(mileageData, selectedVehicle)
+        }
     }
 
     private fun setupGraph(mileageData: List<Pair<String, Float>>, vehicleName: String) {
