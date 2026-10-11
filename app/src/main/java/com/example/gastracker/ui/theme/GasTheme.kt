@@ -130,6 +130,6 @@ fun GasTheme(
         )
     }
     CompositionLocalProvider(LocalGasColors provides colors) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme, typography = GasType.materialTypography, content = content)
     }
 }
