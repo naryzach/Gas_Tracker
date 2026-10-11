@@ -26,6 +26,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gastracker.domain.AddFormLogic
@@ -35,7 +36,6 @@ import com.example.gastracker.domain.Units
 import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private val GRADES = listOf("Regular", "Midgrade", "Premium", "Diesel")
@@ -80,7 +80,7 @@ fun AddScreen(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        form.date.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())),
+                        form.date.format(DateTimeFormatter.ofPattern("EEE, MMM d", LocalConfiguration.current.locales[0])),
                         style = GasType.bodyStrong, color = c.ink,
                     )
                     GasIcon(GasIcons.ChevronDown, c.ink, size = 15.dp)

@@ -100,6 +100,24 @@ class GasRepository(private val context: Context) {
         write { db -> db.delete("fill_ups", null, null) }
     }
 
+    /** Replaces every vehicle and fill-up with the given ones, all or nothing (used by Restore). Vehicle ids are kept. */
+    suspend fun replaceAll(vehicles: List<Vehicle>, fillUps: List<FillUp>) {
+        write { db ->
+            db.beginTransaction()
+            try {
+                db.delete("fill_ups", null, null)
+                db.delete("vehicles", null, null)
+                vehicles.forEach { v ->
+                    db.insertOrThrow("vehicles", null, GasDatabase.vehicleValues(v).apply { if (v.id > 0) put("id", v.id) })
+                }
+                fillUps.forEach { db.insertOrThrow("fill_ups", null, GasDatabase.fillUpValues(it)) }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
     // ---- import and export ----
 
     /** Every fill-up as a CSV row, oldest first. */

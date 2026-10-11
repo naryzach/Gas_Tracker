@@ -35,9 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.gastracker.data.backup.BackupHealth
 import com.example.gastracker.domain.CurrencySetting
 import com.example.gastracker.domain.DistanceUnit
 import com.example.gastracker.domain.EfficiencyUnit
@@ -50,20 +52,19 @@ import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import com.example.gastracker.ui.theme.Palettes
 import java.time.LocalDate
-import java.util.Locale
 
 @Composable
-private fun SettingsHeader(title: String, onBack: () -> Unit) {
+internal fun SettingsHeader(title: String, onBack: () -> Unit) {
     ScreenHeader(title, leading = { SquareIconButton(GasIcons.Back, "Back", onBack); Spacer(Modifier.height(14.dp)) })
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Caps(text, Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 22.dp, bottom = 8.dp))
 }
 
 @Composable
-private fun SettingsRow(icon: IconDef?, title: String, value: String?, onClick: () -> Unit, danger: Boolean = false) {
+internal fun SettingsRow(icon: IconDef?, title: String, value: String?, onClick: () -> Unit, danger: Boolean = false, valueWarn: Boolean = false) {
     val c = Gas.colors
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = ScreenPadding + 4.dp, vertical = 14.dp),
@@ -71,7 +72,7 @@ private fun SettingsRow(icon: IconDef?, title: String, value: String?, onClick: 
     ) {
         if (icon != null) GasIcon(icon, if (danger) c.warn else c.ink, size = 20.dp)
         Text(title, Modifier.weight(1f), style = GasType.bodyStrong.copy(fontWeight = FontWeight.SemiBold), color = if (danger) c.warn else c.ink)
-        if (value != null) Text(value, style = GasType.body, color = c.sub, maxLines = 1)
+        if (value != null) Text(value, style = GasType.body, color = if (valueWarn) c.warn else c.sub, maxLines = 1)
         if (!danger) GasIcon(GasIcons.ChevronRight, c.sub, size = 18.dp)
     }
     Hairline(Modifier.padding(start = ScreenPadding + 4.dp))
@@ -79,9 +80,12 @@ private fun SettingsRow(icon: IconDef?, title: String, value: String?, onClick: 
 
 @Composable
 fun SettingsScreen(
-    vm: MainViewModel, onBack: () -> Unit, onUnits: () -> Unit, onAppearance: () -> Unit,
+    vm: MainViewModel, backup: BackupViewModel, onBack: () -> Unit, onUnits: () -> Unit, onAppearance: () -> Unit, onBackup: () -> Unit,
 ) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val backupConfig by backup.config.collectAsStateWithLifecycle()
+    val backupStatus by backup.status.collectAsStateWithLifecycle()
+    val backupHealth = BackupHealth.of(backupConfig, backupStatus, System.currentTimeMillis())
     val fillUps by vm.fillUps.collectAsStateWithLifecycle()
     var currencyDialog by remember { mutableStateOf(false) }
     var deleteAll by remember { mutableStateOf(false) }
@@ -106,6 +110,17 @@ fun SettingsScreen(
 
             SectionLabel("Your data")
             Hairline(Modifier.padding(start = ScreenPadding + 4.dp))
+            SettingsRow(
+                GasIcons.Cloud, "Backup",
+                when (backupHealth) {
+                    BackupHealth.NOT_SET_UP -> "Not set up"
+                    BackupHealth.WAITING -> "No backup yet"
+                    BackupHealth.OK -> backupStatus.lastSuccessAt?.let { BackupText.whenText(it) } ?: "On"
+                    BackupHealth.PROBLEM -> "Needs attention"
+                    BackupHealth.OVERDUE -> "Overdue"
+                },
+                onBackup, valueWarn = backupHealth == BackupHealth.PROBLEM || backupHealth == BackupHealth.OVERDUE,
+            )
             SettingsRow(GasIcons.Download, "Import from CSV", null, { importLauncher.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel")) })
             SettingsRow(GasIcons.Upload, "Export to CSV", "${fillUps.size} fill-ups", { exportLauncher.launch("gas_tracker_${LocalDate.now()}.csv") })
             SettingsRow(GasIcons.Trash, "Delete all fill-ups", null, { deleteAll = true }, danger = true)
@@ -131,7 +146,7 @@ private fun CurrencyDialog(selected: String, onPick: (String) -> Unit, onDismiss
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CurrencySetting.choices.forEach { code ->
-                    val label = code + " · " + CurrencySetting(code).symbol(Locale.getDefault())
+                    val label = code + " · " + CurrencySetting(code).symbol(LocalConfiguration.current.locales[0])
                     Row(
                         Modifier.fillMaxWidth().selectable(selected = code == selected, role = Role.RadioButton) { onPick(code); onDismiss() }.padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -255,7 +270,7 @@ fun AppearanceScreen(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ToggleRowFlush(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRowFlush(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = GasType.bodyStrong.copy(fontWeight = FontWeight.SemiBold), color = Gas.colors.ink)

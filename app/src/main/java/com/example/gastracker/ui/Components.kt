@@ -53,7 +53,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -150,7 +153,7 @@ fun OverflowMenu(onHistory: () -> Unit, onCompare: () -> Unit, onData: () -> Uni
             )
             item("History", GasIcons.History, onHistory)
             item("Compare vehicles", GasIcons.Swap, onCompare)
-            item("Import or export", GasIcons.Download, onData)
+            item("Import, export, backup", GasIcons.Download, onData)
             item("Settings", GasIcons.Gear, onSettings)
         }
     }
@@ -266,8 +269,13 @@ fun GasTextField(
     imeAction: ImeAction = ImeAction.Next,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     error: String? = null,
+    /** Hides what's typed (with a Show/Hide button), switches off suggestions, and keeps it out of the keyboard's learning. */
+    secret: Boolean = false,
+    /** For addresses and usernames: no capital letters or autocorrect. */
+    plain: Boolean = false,
 ) {
     val c = Gas.colors
+    var shown by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Caps(label)
         BasicTextField(
@@ -277,17 +285,32 @@ fun GasTextField(
             singleLine = singleLine,
             textStyle = GasType.body.copy(color = c.ink, fontSize = 16.sp),
             cursorBrush = SolidColor(c.acc),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+            visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(
+                capitalization = if (secret || plain) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+                autoCorrectEnabled = !(secret || plain),
+                keyboardType = if (secret) KeyboardType.Password else keyboardType,
+                imeAction = imeAction,
+            ),
             keyboardActions = keyboardActions,
             decorationBox = { inner ->
-                Box(
+                Row(
                     Modifier.fillMaxWidth().heightIn(min = minHeight).clip(RoundedCornerShape(10.dp)).background(c.card)
                         .border(1.dp, if (error != null) c.warn else Color.Transparent, RoundedCornerShape(10.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                 ) {
-                    if (value.isEmpty()) Text(placeholder, style = GasType.body.copy(fontSize = 16.sp), color = c.sub.copy(alpha = 0.7f))
-                    inner()
+                    Box(Modifier.weight(1f), contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+                        if (value.isEmpty()) Text(placeholder, style = GasType.body.copy(fontSize = 16.sp), color = c.sub.copy(alpha = 0.7f))
+                        inner()
+                    }
+                    if (secret) {
+                        Text(
+                            if (shown) "Hide" else "Show",
+                            Modifier.clickable(role = Role.Button) { shown = !shown }.padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                            style = GasType.bodyStrong.copy(fontSize = 13.sp), color = c.accText,
+                        )
+                    }
                 }
             },
         )

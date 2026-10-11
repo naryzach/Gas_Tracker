@@ -26,13 +26,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import java.time.YearMonth
 import java.time.format.TextStyle as JavaTextStyle
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.log10
@@ -202,7 +202,7 @@ fun StackedBarChart(
 @Composable
 fun MonthLabels(months: List<YearMonth>, modifier: Modifier = Modifier) {
     val c = Gas.colors
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val step = if (months.size <= 12) 1 else ceil(months.size / 6.0).toInt()
     Row(modifier.fillMaxWidth().padding(start = ChartGutter + 8.dp, end = 10.dp, top = 6.dp)) {
         months.forEachIndexed { i, ym ->

@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -43,6 +44,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val UNITS = "settings/units"
     const val APPEARANCE = "settings/appearance"
+    const val BACKUP = "settings/backup"
+    const val BACKUP_SERVER = "settings/backup/server"
     fun vehicle(id: Long) = "vehicle/$id"
     fun vehicleEdit(id: Long) = "vehicle/edit/$id"
     fun entry(id: Long) = "entry/$id"
@@ -71,6 +74,7 @@ fun GasApp(vm: MainViewModel) {
     val route = entry?.destination?.route
     val showBar = route in BAR_ROUTES
     val onAdd = route == Routes.ADD
+    val backupVm: BackupViewModel = viewModel()
     val toast = vm.toast
     val form = vm.form
 
@@ -98,8 +102,13 @@ fun GasApp(vm: MainViewModel) {
                 composable(Routes.HISTORY) { HistoryScreen(vm, onOpenEntry = { nav.push(Routes.entry(it)) }, menu = menu) }
                 composable(Routes.COMPARE) { CompareScreen(vm, onBack = { nav.popBackStack() }) }
                 composable(Routes.SETTINGS) {
-                    SettingsScreen(vm, onBack = { nav.popBackStack() }, onUnits = { nav.push(Routes.UNITS) }, onAppearance = { nav.push(Routes.APPEARANCE) })
+                    SettingsScreen(
+                        vm, backupVm, onBack = { nav.popBackStack() }, onUnits = { nav.push(Routes.UNITS) },
+                        onAppearance = { nav.push(Routes.APPEARANCE) }, onBackup = { nav.push(Routes.BACKUP) },
+                    )
                 }
+                composable(Routes.BACKUP) { BackupScreen(vm, backupVm, onBack = { nav.popBackStack() }, onServer = { nav.push(Routes.BACKUP_SERVER) }) }
+                composable(Routes.BACKUP_SERVER) { BackupServerScreen(vm, backupVm, onBack = { nav.popBackStack() }) }
                 composable(Routes.UNITS) { UnitsScreen(vm, onBack = { nav.popBackStack() }) }
                 composable(Routes.APPEARANCE) { AppearanceScreen(vm, onBack = { nav.popBackStack() }) }
                 composable("vehicle/{id}", listOf(navArgument("id") { type = NavType.LongType })) { e ->

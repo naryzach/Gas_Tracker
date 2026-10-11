@@ -18,7 +18,7 @@ import com.example.gastracker.domain.VolumeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore by preferencesDataStore(name = "settings")
+internal val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
 /** Settings stored on the device; every change is saved immediately and observed as a Flow. */
 class AppSettings(private val context: Context) {
@@ -38,7 +38,7 @@ class AppSettings(private val context: Context) {
     private inline fun <reified E : Enum<E>> Preferences.enum(key: Preferences.Key<String>, default: E): E =
         this[key]?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
 
-    val prefs: Flow<AppPrefs> = context.dataStore.data.map { p ->
+    val prefs: Flow<AppPrefs> = context.settingsDataStore.data.map { p ->
         AppPrefs(
             themeMode = p.enum(Keys.theme, ThemeMode.SYSTEM),
             palette = p.enum(Keys.palette, PaletteId.SPORT),
@@ -55,19 +55,34 @@ class AppSettings(private val context: Context) {
         )
     }
 
-    suspend fun setThemeMode(mode: ThemeMode) { context.dataStore.edit { it[Keys.theme] = mode.name } }
-    suspend fun setPalette(palette: PaletteId) { context.dataStore.edit { it[Keys.palette] = palette.name } }
-    suspend fun setWallpaperColors(on: Boolean) { context.dataStore.edit { it[Keys.wallpaper] = on } }
-    suspend fun setCurrency(code: String) { context.dataStore.edit { it[Keys.currency] = code } }
-    suspend fun setOpenDetailsByDefault(on: Boolean) { context.dataStore.edit { it[Keys.details] = on } }
-    suspend fun setOdometerByDefault(on: Boolean) { context.dataStore.edit { it[Keys.odometer] = on } }
-    suspend fun setLastVehicle(id: Long) { context.dataStore.edit { it[Keys.lastVehicle] = id } }
+    suspend fun setThemeMode(mode: ThemeMode) { context.settingsDataStore.edit { it[Keys.theme] = mode.name } }
+    suspend fun setPalette(palette: PaletteId) { context.settingsDataStore.edit { it[Keys.palette] = palette.name } }
+    suspend fun setWallpaperColors(on: Boolean) { context.settingsDataStore.edit { it[Keys.wallpaper] = on } }
+    suspend fun setCurrency(code: String) { context.settingsDataStore.edit { it[Keys.currency] = code } }
+    suspend fun setOpenDetailsByDefault(on: Boolean) { context.settingsDataStore.edit { it[Keys.details] = on } }
+    suspend fun setOdometerByDefault(on: Boolean) { context.settingsDataStore.edit { it[Keys.odometer] = on } }
+    suspend fun setLastVehicle(id: Long) { context.settingsDataStore.edit { it[Keys.lastVehicle] = id } }
 
     suspend fun setUnits(units: UnitSettings) {
-        context.dataStore.edit {
+        context.settingsDataStore.edit {
             it[Keys.distance] = units.distance.name
             it[Keys.volume] = units.volume.name
             it[Keys.efficiency] = units.efficiency.name
+        }
+    }
+
+    /** Applies the display settings from a restored backup. Where backups go is deliberately not part of it. */
+    suspend fun applyBackup(p: AppPrefs) {
+        context.settingsDataStore.edit {
+            it[Keys.theme] = p.themeMode.name
+            it[Keys.palette] = p.palette.name
+            it[Keys.wallpaper] = p.wallpaperColors
+            it[Keys.distance] = p.units.distance.name
+            it[Keys.volume] = p.units.volume.name
+            it[Keys.efficiency] = p.units.efficiency.name
+            it[Keys.currency] = p.currency.code
+            it[Keys.details] = p.openDetailsByDefault
+            it[Keys.odometer] = p.odometerByDefault
         }
     }
 }

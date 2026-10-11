@@ -144,7 +144,7 @@ object CsvFormat {
         var columns: List<String?> = LEGACY_ORDER
         var seenFirstLine = false
         for (rawLine in lines) {
-            val line = rawLine.removePrefix("﻿") // byte-order mark some spreadsheets add
+            val line = rawLine.removePrefix("\uFEFF") // byte-order mark some spreadsheets add
             if (line.isBlank()) continue
             val fields = splitLine(line)
             if (!seenFirstLine) {

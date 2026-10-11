@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Used only to reach a WebDAV server the user sets up for backups. Nothing is sent anywhere otherwise. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".GasTrackerApp"
         android:allowBackup="true"

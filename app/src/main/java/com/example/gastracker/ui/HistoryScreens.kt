@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,7 +53,7 @@ fun HistoryScreen(vm: MainViewModel, onOpenEntry: (Long) -> Unit, menu: @Composa
     val fmt by vm.formatter.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val vehicle = vehicles.getOrNull(tab - 1)
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
 
     val mpg = remember(fillUps) { Efficiency.mpgByFillUp(fillUps) }
     val hints = remember(fillUps) { Outliers.checkAll(fillUps) }
