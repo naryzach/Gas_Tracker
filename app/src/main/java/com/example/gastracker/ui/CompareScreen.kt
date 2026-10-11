@@ -42,7 +42,7 @@ import java.time.YearMonth
 private class CompareRow(val vehicle: Vehicle, val stats: Stats, val year: Stats)
 
 @Composable
-fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun CompareScreen(vm: MainViewModel, menu: @Composable () -> Unit) {
     val c = Gas.colors
     val vehicles by vm.vehicles.collectAsStateWithLifecycle()
     val fillUps by vm.fillUps.collectAsStateWithLifecycle()
@@ -61,7 +61,7 @@ fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Compare", leading = { SquareIconButton(GasIcons.Back, "Back", onBack); Box(Modifier.height(14.dp)) })
+        ScreenHeader("Compare", trailing = menu)
         if (vehicles.size < 2) {
             EmptyState("Add another vehicle", "Comparison needs at least two vehicles with fill-ups.", Modifier.padding(top = 24.dp))
             return@Column
@@ -74,7 +74,7 @@ fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
                         .toggleable(value = on, role = Role.Checkbox) { excluded = if (on) excluded + v.id else excluded - v.id }.padding(start = 8.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    VehicleArt(v.type, v.color.asColor(), Modifier.width(38.dp))
+                    VehicleArt(v.type, v.color.asColor(), Modifier.width(38.dp), electric = v.isElectric)
                     Text(v.name, style = GasType.bodyStrong.copy(fontSize = 14.sp), color = if (on) c.bg else c.ink, maxLines = 1)
                 }
             }
@@ -90,12 +90,12 @@ fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
             val lowerWins = if (metric == 1) !units.efficiency.higherIsBetter else true
             fun valueOf(r: CompareRow): Double? = when (metric) {
                 0 -> r.stats.costPerMile?.let { com.example.gastracker.domain.Units.costPerDistance(it, units.distance) }
-                1 -> vm.efficiencyOf(r.stats.averageMpg)
+                1 -> fmt.efficiencyEquivalentOf(r.stats.averageMpg, r.vehicle.powertrain)
                 else -> r.year.totalSpend / 12.0
             }
             fun show(r: CompareRow): String = when (metric) {
                 0 -> r.stats.costPerMile?.let { fmt.costPerDistance(it) } ?: "—"
-                1 -> fmt.efficiencyValue(vm.efficiencyOf(r.stats.averageMpg))
+                1 -> fmt.efficiencyValue(fmt.efficiencyEquivalentOf(r.stats.averageMpg, r.vehicle.powertrain))
                 else -> fmt.money(r.year.totalSpend / 12.0)
             }
             val ranked = rows.filter { valueOf(it) != null }.sortedBy { if (lowerWins) valueOf(it) else -(valueOf(it) ?: 0.0) }
@@ -111,7 +111,7 @@ fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
                     ranked.forEach { r ->
                         val frac = ((valueOf(r) ?: 0.0) / top).toFloat().coerceIn(0.04f, 1f)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            VehicleArt(r.vehicle.type, r.vehicle.color.asColor(), Modifier.width(60.dp))
+                            VehicleArt(r.vehicle.type, r.vehicle.color.asColor(), Modifier.width(60.dp), electric = r.vehicle.isElectric)
                             Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(14.dp)).background(c.bg)) {
                                 Box(Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(14.dp)).background(r.vehicle.color.asColor()))
                             }
@@ -125,13 +125,19 @@ fun CompareScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1.25f))
-                        rows.forEach { r -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { VehicleArt(r.vehicle.type, r.vehicle.color.asColor(), Modifier.width(38.dp)) } }
+                        rows.forEach { r -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { VehicleArt(r.vehicle.type, r.vehicle.color.asColor(), Modifier.width(38.dp), electric = r.vehicle.isElectric) } }
                     }
-                    CompareTableRow("Avg ${units.efficiency.label}", rows.map { fmt.efficiencyValue(vm.efficiencyOf(it.stats.averageMpg)) })
+                    CompareTableRow("Avg ${units.efficiency.label}", rows.map { fmt.efficiencyValue(fmt.efficiencyEquivalentOf(it.stats.averageMpg, it.vehicle.powertrain)) })
                     CompareTableRow("Avg fill-up", rows.map { r -> if (r.stats.fillUps > 0) fmt.money(r.stats.totalSpend / r.stats.fillUps) else "—" })
                     CompareTableRow("Fill-ups", rows.map { it.stats.fillUps.toString() })
                     CompareTableRow("Spent, 12 mo", rows.map { fmt.money(it.year.totalSpend) }, last = true)
                 }
+            }
+            if (rows.any { it.vehicle.isElectric }) {
+                Text(
+                    "Electric vehicles are compared as miles per gallon equivalent: 33.7 kWh counts as one gallon of gasoline.",
+                    style = GasType.small, color = c.sub,
+                )
             }
         }
     }

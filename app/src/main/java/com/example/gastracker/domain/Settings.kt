@@ -25,5 +25,6 @@ data class AppPrefs(
     val currency: CurrencySetting = CurrencySetting(),
     val openDetailsByDefault: Boolean = false,
     val odometerByDefault: Boolean = false,
+    val choices: ChoiceLists = ChoiceLists(),
     val lastVehicleId: Long = 0,
 )

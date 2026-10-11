@@ -12,10 +12,14 @@ import java.math.BigDecimal
 object CsvFormat {
     val EXPORT_HEADER = listOf(
         "date", "vehicle", "gallons", "miles", "price", "odometer", "full_tank", "missed_previous", "station", "grade", "notes",
+        "kwh", "price_per_kwh", "octane", "charge_speed",
     )
     private val LEGACY_ORDER = listOf("vehicle", "gallons", "miles", "price", "date")
 
-    /** One fill-up as written in a file, tied to its vehicle by name. */
+    /**
+     * One fill-up as written in a file, tied to its vehicle by name. For an [electric] row, [gallons] is the kWh
+     * and [price] the price per kWh; they are written to the "kwh" and "price_per_kwh" columns instead.
+     */
     data class Row(
         val vehicle: String,
         val date: String,
@@ -28,6 +32,9 @@ object CsvFormat {
         val station: String? = null,
         val grade: String? = null,
         val notes: String? = null,
+        val electric: Boolean = false,
+        /** Octane (gas) or charging speed (electric), written to the "octane" or "charge_speed" column. */
+        val rating: String? = null,
     )
 
     data class ParseResult(val rows: List<Row>, val invalidRows: Int)
@@ -43,15 +50,19 @@ object CsvFormat {
     fun toLine(row: Row): String = listOf(
         row.date,
         quote(row.vehicle),
-        plain(row.gallons),
+        if (row.electric) "" else plain(row.gallons),
         plain(row.miles),
-        plain(row.price),
+        if (row.electric) "" else plain(row.price),
         row.odometer?.let { plain(it) } ?: "",
         if (row.fullTank) "1" else "0",
         if (row.missedPrevious) "1" else "0",
         quote(row.station.orEmpty().singleLine()),
         quote(row.grade.orEmpty().singleLine()),
         quote(row.notes.orEmpty().singleLine()),
+        if (row.electric) plain(row.gallons) else "",
+        if (row.electric) plain(row.price) else "",
+        if (row.electric) "" else quote(row.rating.orEmpty().singleLine()),
+        if (row.electric) quote(row.rating.orEmpty().singleLine()) else "",
     ).joinToString(",")
 
     fun export(rows: List<Row>): String =
@@ -99,6 +110,10 @@ object CsvFormat {
         "station" to "station",
         "grade" to "grade", "fuel_grade" to "grade",
         "notes" to "notes", "note" to "notes",
+        "kwh" to "kwh",
+        "price_per_kwh" to "price_per_kwh",
+        "octane" to "octane",
+        "charge_speed" to "charge_speed", "charging_speed" to "charge_speed",
     )
 
     private fun columnNames(fields: List<String>): List<String?> =
@@ -106,7 +121,7 @@ object CsvFormat {
 
     private fun looksLikeHeader(fields: List<String>): Boolean {
         val names = columnNames(fields)
-        return "vehicle" in names && "gallons" in names
+        return "vehicle" in names && ("gallons" in names || "kwh" in names)
     }
 
     private fun parseBool(text: String?, default: Boolean): Boolean = when (text?.trim()?.lowercase()) {
@@ -118,9 +133,13 @@ object CsvFormat {
     private fun parseRow(columns: List<String?>, fields: List<String>): Row? {
         fun get(name: String): String? = columns.indexOf(name).takeIf { it >= 0 }?.let { fields.getOrNull(it) }
         val vehicle = InputRules.cleanVehicleName(get("vehicle").orEmpty()).ifEmpty { return null }
-        val gallons = InputRules.parseNumber(get("gallons").orEmpty())?.takeIf { it > 0 } ?: return null
+        val fuel = InputRules.parseNumber(get("gallons").orEmpty())?.takeIf { it > 0 }
+        val kwh = InputRules.parseNumber(get("kwh").orEmpty())?.takeIf { it > 0 }
+        val electric = fuel == null && kwh != null
+        val gallons = fuel ?: kwh ?: return null
         val miles = InputRules.parseNumber(get("miles").orEmpty())?.takeIf { it >= 0 } ?: return null
-        val price = InputRules.parseNumber(get("price").orEmpty())?.takeIf { it >= 0 } ?: return null
+        val priceText = if (electric) get("price_per_kwh")?.takeIf { it.isNotBlank() } ?: get("price") else get("price")
+        val price = InputRules.parseNumber(priceText.orEmpty())?.takeIf { it >= 0 } ?: return null
         val date = InputRules.normalizeDate(get("date").orEmpty()) ?: return null
         return Row(
             vehicle = vehicle,
@@ -134,6 +153,8 @@ object CsvFormat {
             station = get("station")?.trim()?.ifEmpty { null },
             grade = get("grade")?.trim()?.ifEmpty { null },
             notes = get("notes")?.trim()?.ifEmpty { null },
+            electric = electric,
+            rating = (if (electric) get("charge_speed") else get("octane"))?.trim()?.ifEmpty { null },
         )
     }
 
@@ -162,7 +183,23 @@ object CsvFormat {
 
     // ---- planning an import ----
 
-    private fun key(r: Row) = listOf(r.vehicle.lowercase(), r.gallons, r.miles, r.price, r.date)
+    private fun key(r: Row) = listOf(r.vehicle.lowercase(), r.gallons, r.miles, r.price, r.date, r.electric)
+
+    /**
+     * A vehicle is either gas or electric, so rows of the other kind for a vehicle that is already known (by name,
+     * ignoring case) are set aside, and so are later rows that disagree with the first row for a new vehicle.
+     * Returns the rows to keep and how many were set aside.
+     */
+    fun separateMismatched(rows: List<Row>, electricByName: Map<String, Boolean>): Pair<List<Row>, Int> {
+        val kind = HashMap(electricByName.mapKeys { it.key.lowercase() })
+        val kept = mutableListOf<Row>()
+        var dropped = 0
+        for (r in rows) {
+            val expected = kind.getOrPut(r.vehicle.lowercase()) { r.electric }
+            if (expected == r.electric) kept.add(r) else dropped++
+        }
+        return kept to dropped
+    }
 
     /**
      * Removes from [incoming] the rows already present in [existing] (matching vehicle name ignoring case,

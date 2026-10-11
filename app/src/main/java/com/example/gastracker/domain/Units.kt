@@ -27,10 +27,27 @@ enum class EfficiencyUnit(val label: String, val higherIsBetter: Boolean) {
     KM_PER_L("km/L", true),
 }
 
+enum class ElectricEfficiencyUnit(val label: String, val higherIsBetter: Boolean) {
+    MI_PER_KWH("mi/kWh", true),
+    KM_PER_KWH("km/kWh", true),
+    KWH_PER_100MI("kWh/100 mi", false),
+    KWH_PER_100KM("kWh/100 km", false);
+
+    companion object {
+        /** The electric unit that goes with a fuel efficiency unit, for settings saved before electric vehicles existed. */
+        fun defaultFor(efficiency: EfficiencyUnit): ElectricEfficiencyUnit = when (efficiency) {
+            EfficiencyUnit.L_PER_100KM -> KWH_PER_100KM
+            EfficiencyUnit.KM_PER_L -> KM_PER_KWH
+            else -> MI_PER_KWH
+        }
+    }
+}
+
 data class UnitSettings(
     val distance: DistanceUnit = DistanceUnit.MILES,
     val volume: VolumeUnit = VolumeUnit.US_GALLON,
     val efficiency: EfficiencyUnit = EfficiencyUnit.MPG_US,
+    val electricEfficiency: ElectricEfficiencyUnit = ElectricEfficiencyUnit.defaultFor(efficiency),
 )
 
 enum class UnitPreset(val label: String, val detail: String, val settings: UnitSettings) {
@@ -47,6 +64,9 @@ enum class UnitPreset(val label: String, val detail: String, val settings: UnitS
 object Units {
     const val LITERS_PER_US_GALLON = 3.785411784
     const val KM_PER_MILE = 1.609344
+
+    /** The EPA's figure: the energy in a gallon of gasoline, 33.705 kWh, used to compare electric and gas efficiency. */
+    const val KWH_PER_GALLON_EQUIVALENT = 33.705
 
     fun distanceOf(miles: Double, unit: DistanceUnit) = miles * unit.perMile
     fun milesOf(distance: Double, unit: DistanceUnit) = distance / unit.perMile
@@ -73,6 +93,21 @@ object Units {
         }
     }
 }
+
+/** Electric efficiency for [miles] driven on [kwh], in [unit]. Null when either is not positive. */
+fun Units.electricEfficiency(miles: Double, kwh: Double, unit: ElectricEfficiencyUnit): Double? {
+    if (miles <= 0.0 || kwh <= 0.0) return null
+    val km = miles * KM_PER_MILE
+    return when (unit) {
+        ElectricEfficiencyUnit.MI_PER_KWH -> miles / kwh
+        ElectricEfficiencyUnit.KM_PER_KWH -> km / kwh
+        ElectricEfficiencyUnit.KWH_PER_100MI -> kwh / miles * 100.0
+        ElectricEfficiencyUnit.KWH_PER_100KM -> kwh / km * 100.0
+    }
+}
+
+/** Miles per gallon-equivalent (MPGe) for an electric vehicle's miles per kWh, so it can sit beside a gas vehicle. */
+fun Units.mpgEquivalent(milesPerKwh: Double): Double = milesPerKwh * KWH_PER_GALLON_EQUIVALENT
 
 /** Currency shown next to amounts. Amounts are never converted, only labelled. */
 data class CurrencySetting(val code: String = "USD") {
@@ -129,6 +164,37 @@ class Formatter(
         Units.efficiency(miles, gallons, units.efficiency)?.let { number(it, 1, 1) + " " + units.efficiency.label } ?: DASH
 
     fun efficiencyValue(value: Double?): String = value?.let { number(it, 1, 1) } ?: DASH
+
+    // ---- per powertrain: gas amounts are gallons or liters, electric ones are kWh and are never converted ----
+
+    fun amount(amount: Double, p: Powertrain): String = if (p == Powertrain.ELECTRIC) number(amount, 0, 3) else volume(amount)
+    fun amountWithUnit(amount: Double, p: Powertrain): String = amount(amount, p) + " " + energyUnit(p)
+    fun energyUnit(p: Powertrain): String = if (p == Powertrain.ELECTRIC) "kWh" else units.volume.short
+
+    /** Price per gallon/liter, or per kWh. */
+    fun unitPrice(price: Double, p: Powertrain): String = if (p == Powertrain.ELECTRIC) symbol + number(price, 2, 3) else price(price)
+    fun unitPriceValue(price: Double, p: Powertrain): Double = if (p == Powertrain.ELECTRIC) price else priceValue(price)
+
+    /** A canonical efficiency (miles per gallon, or per kWh) as a number in the user's unit for that powertrain. */
+    fun efficiencyOf(canonical: Double?, p: Powertrain): Double? {
+        if (canonical == null) return null
+        return if (p == Powertrain.ELECTRIC) Units.electricEfficiency(canonical, 1.0, units.electricEfficiency)
+        else Units.efficiency(canonical, 1.0, units.efficiency)
+    }
+
+    fun efficiencyLabel(p: Powertrain): String = if (p == Powertrain.ELECTRIC) units.electricEfficiency.label else units.efficiency.label
+    fun efficiencyHigherIsBetter(p: Powertrain): Boolean =
+        if (p == Powertrain.ELECTRIC) units.electricEfficiency.higherIsBetter else units.efficiency.higherIsBetter
+    fun efficiencyNumber(canonical: Double?, p: Powertrain): String = efficiencyValue(efficiencyOf(canonical, p))
+    fun efficiencyFull(canonical: Double?, p: Powertrain): String =
+        efficiencyOf(canonical, p)?.let { number(it, 1, 1) + " " + efficiencyLabel(p) } ?: DASH
+
+    /** Efficiency on the gas scale, with electric vehicles shown as MPG-equivalent, so every vehicle can be ranked together. */
+    fun efficiencyEquivalentOf(canonical: Double?, p: Powertrain): Double? {
+        if (canonical == null) return null
+        val mpg = if (p == Powertrain.ELECTRIC) Units.mpgEquivalent(canonical) else canonical
+        return Units.efficiency(mpg, 1.0, units.efficiency)
+    }
 
     companion object {
         const val DASH = "—"

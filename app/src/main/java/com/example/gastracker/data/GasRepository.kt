@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import com.example.gastracker.domain.FillUp
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.Vehicle
 import com.example.gastracker.domain.VehicleColors
 import com.example.gastracker.domain.VehicleType
@@ -125,12 +126,13 @@ class GasRepository(private val context: Context) {
 
     private fun rowsOf(vehicles: List<Vehicle>, fillUps: List<FillUp>): List<CsvFormat.Row> {
         val names = vehicles.associate { it.id to it.name }
+        val electricIds = vehicles.filter { it.isElectric }.map { it.id }.toSet()
         return fillUps.sortedWith(compareBy({ it.date }, { it.id })).mapNotNull { f ->
             val name = names[f.vehicleId] ?: return@mapNotNull null
             CsvFormat.Row(
                 vehicle = name, date = f.date, gallons = f.gallons, miles = f.tripMiles, price = f.pricePerGallon,
                 odometer = f.odometerMiles, fullTank = f.fullTank, missedPrevious = f.skippedPrevious,
-                station = f.station, grade = f.grade, notes = f.notes,
+                station = f.station, grade = f.grade, notes = f.notes, electric = electricIds.contains(f.vehicleId), rating = f.rating,
             )
         }
     }
@@ -143,11 +145,12 @@ class GasRepository(private val context: Context) {
         val parsed = CsvFormat.parse(lines)
         val vehicles = readVehicles(db)
         val canonicalNames = vehicles.associate { it.name.lowercase() to it.name }
-        val incoming = parsed.rows.map { r -> canonicalNames[r.vehicle.lowercase()]?.let { r.copy(vehicle = it) } ?: r }
+        val named = parsed.rows.map { r -> canonicalNames[r.vehicle.lowercase()]?.let { r.copy(vehicle = it) } ?: r }
+        val (incoming, mismatched) = CsvFormat.separateMismatched(named, vehicles.associate { it.name to it.isElectric })
         val existing = rowsOf(vehicles, readFillUps(db))
         val (fresh, duplicates) = CsvFormat.dropExisting(existing, incoming)
         val (created, inserted) = insertRows(db, vehicles, fresh)
-        ImportSummary(imported = inserted, duplicates = duplicates, invalid = parsed.invalidRows, newVehicles = created)
+        ImportSummary(imported = inserted, duplicates = duplicates, invalid = parsed.invalidRows + mismatched, newVehicles = created)
     }
 
     /**
@@ -162,9 +165,13 @@ class GasRepository(private val context: Context) {
         db.beginTransaction()
         try {
             wanted.forEachIndexed { i, name ->
-                val gallons = rows.filter { it.vehicle.equals(name, ignoreCase = true) }.map { it.gallons }
-                val type = if (gallons.isEmpty()) VehicleType.CAR else VehicleType.inferFromAverageGallons(gallons.average())
-                val vehicle = Vehicle(name = name, type = type, color = VehicleColors.forIndex(vehicles.size + i))
+                val its = rows.filter { it.vehicle.equals(name, ignoreCase = true) }
+                val electric = its.firstOrNull()?.electric == true
+                val type = if (its.isEmpty() || electric) VehicleType.CAR else VehicleType.inferFromAverageGallons(its.map { it.gallons }.average())
+                val vehicle = Vehicle(
+                    name = name, type = type, color = VehicleColors.forIndex(vehicles.size + i),
+                    powertrain = if (electric) Powertrain.ELECTRIC else Powertrain.GAS,
+                )
                 idByName[name.lowercase()] = db.insertOrThrow("vehicles", null, GasDatabase.vehicleValues(vehicle))
                 created++
             }
@@ -176,7 +183,7 @@ class GasRepository(private val context: Context) {
                         FillUp(
                             vehicleId = vehicleId, date = r.date, gallons = r.gallons, pricePerGallon = r.price,
                             tripMiles = r.miles, odometerMiles = r.odometer, fullTank = r.fullTank,
-                            skippedPrevious = r.missedPrevious, station = r.station, grade = r.grade, notes = r.notes,
+                            skippedPrevious = r.missedPrevious, station = r.station, grade = r.grade, notes = r.notes, rating = r.rating,
                         )
                     )
                 )

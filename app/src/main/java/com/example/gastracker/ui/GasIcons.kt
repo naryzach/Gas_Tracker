@@ -56,6 +56,7 @@ object GasIcons {
     val Coin = IconDef(listOf(circle(12.0, 12.0, 9.0), "M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.5 0-2.5.8-2.5 2 0 3 5 1.6 5 4.3 0 1.2-1.1 2-2.5 2-1.2 0-2.2-.5-2.7-1.4M12 6v2M12 16v2"))
     val Theme = IconDef(listOf(circle(12.0, 12.0, 9.0)), listOf("M12 3a9 9 0 0 1 0 18z"))
     val Database = IconDef(listOf("M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z", "M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"))
+    val Bolt = IconDef(listOf("M13 2 4 14h7l-1 8 9-12h-7z"))
     val Folder = IconDef(listOf("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"))
     val Server = IconDef(listOf(
         "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",

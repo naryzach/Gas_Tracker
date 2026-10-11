@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
@@ -129,34 +130,10 @@ fun Pill(text: String, modifier: Modifier = Modifier, warn: Boolean = false, neu
     }
 }
 
-/** The ⋮ menu that every top-level screen has. */
+/** The gear in the corner of every top-level screen: it opens Settings. */
 @Composable
-fun OverflowMenu(onHistory: () -> Unit, onCompare: () -> Unit, onData: () -> Unit, onSettings: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val c = Gas.colors
-    Box {
-        SquareIconButton(GasIcons.More, "More options", { open = true })
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            shape = RoundedCornerShape(14.dp),
-            containerColor = c.card,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, c.line),
-        ) {
-            @Composable
-            fun item(label: String, icon: IconDef, action: () -> Unit) = DropdownMenuItem(
-                text = { Text(label, style = GasType.bodyStrong, color = c.ink) },
-                leadingIcon = { GasIcon(icon, c.ink, size = 18.dp) },
-                onClick = { open = false; action() },
-            )
-            item("History", GasIcons.History, onHistory)
-            item("Compare vehicles", GasIcons.Swap, onCompare)
-            item("Import, export, backup", GasIcons.Download, onData)
-            item("Settings", GasIcons.Gear, onSettings)
-        }
-    }
+fun SettingsButton(onClick: () -> Unit) {
+    SquareIconButton(GasIcons.Gear, "Settings", onClick)
 }
 
 /** Underlined tabs with a little vehicle illustration, ending in a "+" to add one. */
@@ -174,6 +151,7 @@ fun VehicleTabs(vehicles: List<Vehicle>, selectedId: Long?, onSelect: (Long) -> 
                     Row(Modifier.padding(top = 10.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         VehicleArt(v.type, v.color.asColor(), Modifier.width(30.dp))
                         Text(v.name, style = GasType.bodyStrong, color = if (selected) c.ink else c.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (v.isElectric) GasIcon(GasIcons.Bolt, Color(0xFF12B886), size = 14.dp, strokeWidth = 2.4f)
                     }
                     Box(Modifier.height(3.dp).fillMaxWidth().background(if (selected) c.acc else Color.Transparent))
                 }
@@ -273,6 +251,7 @@ fun GasTextField(
     secret: Boolean = false,
     /** For addresses and usernames: no capital letters or autocorrect. */
     plain: Boolean = false,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     val c = Gas.colors
     var shown by remember { mutableStateOf(false) }
@@ -281,7 +260,7 @@ fun GasTextField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            modifier = Modifier.fillMaxWidth().then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier).semantics { contentDescription = label },
             singleLine = singleLine,
             textStyle = GasType.body.copy(color = c.ink, fontSize = 16.sp),
             cursorBrush = SolidColor(c.acc),
@@ -379,11 +358,12 @@ fun DisclosureRow(
     }
 }
 
-/** Wrap-free row of selectable chips (fuel grade, fuel type). */
+/** Selectable chips (fuel grade, octane, fuel type) that wrap onto more lines when there are many. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ChipChoices(options: List<String>, selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier) {
+fun ChipChoices(options: List<String>, selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier, onAdd: (() -> Unit)? = null) {
     val c = Gas.colors
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
             val on = option == selected
             Box(
@@ -392,6 +372,13 @@ fun ChipChoices(options: List<String>, selected: String?, onSelect: (String?) ->
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(option, style = GasType.bodyStrong.copy(fontSize = 13.sp), color = if (on) c.bg else c.ink) }
+        }
+        if (onAdd != null) {
+            Box(
+                Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).border(1.5.dp, c.line, RoundedCornerShape(18.dp))
+                    .clickable(role = Role.Button, onClick = onAdd).padding(horizontal = 14.dp).semantics { contentDescription = "Add a choice" },
+                contentAlignment = Alignment.Center,
+            ) { GasIcon(GasIcons.Plus, c.ink, size = 16.dp) }
         }
     }
 }
@@ -459,18 +446,24 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, actio
 
 enum class CenterLook { SAVE, ADD }
 
+/** The four places on the bar, two either side of the centre button. */
+enum class BarTab(val label: String, val icon: IconDef) {
+    INSIGHTS("Insights", GasIcons.Insights),
+    HISTORY("History", GasIcons.History),
+    COMPARE("Compare", GasIcons.Swap),
+    GARAGE("Garage", GasIcons.Garage),
+}
+
 /**
- * The bar: Insights on the left, Garage on the right, and a raised round button in the middle that saves
- * on the Add screen and takes you there from everywhere else.
+ * The bar: Insights and History on the left, Compare and Garage on the right, and a raised round button in the
+ * middle that saves on the Add screen and takes you there from everywhere else.
  */
 @Composable
 fun GasBottomBar(
-    insightsSelected: Boolean,
-    garageSelected: Boolean,
+    selected: BarTab?,
     centerLook: CenterLook,
     centerDim: Boolean,
-    onInsights: () -> Unit,
-    onGarage: () -> Unit,
+    onTab: (BarTab) -> Unit,
     onCenter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -478,10 +471,12 @@ fun GasBottomBar(
     Column(modifier.fillMaxWidth().background(c.bg).navigationBarsPadding()) {
         Hairline()
         Box(Modifier.fillMaxWidth().height(72.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                BarItem("Insights", GasIcons.Insights, insightsSelected, onInsights, Modifier.weight(1f))
-                Spacer(Modifier.width(104.dp))
-                BarItem("Garage", GasIcons.Garage, garageSelected, onGarage, Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                BarItem(BarTab.INSIGHTS, selected, onTab, Modifier.weight(1f))
+                BarItem(BarTab.HISTORY, selected, onTab, Modifier.weight(1f))
+                Spacer(Modifier.width(84.dp))
+                BarItem(BarTab.COMPARE, selected, onTab, Modifier.weight(1f))
+                BarItem(BarTab.GARAGE, selected, onTab, Modifier.weight(1f))
             }
             Column(Modifier.align(Alignment.TopCenter).wrapContentHeight(Alignment.Top, unbounded = true).offset(y = (-30).dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val fill = if (centerDim) c.card else c.acc
@@ -509,18 +504,19 @@ fun GasBottomBar(
 }
 
 @Composable
-private fun BarItem(label: String, icon: IconDef, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun BarItem(tab: BarTab, selected: BarTab?, onTab: (BarTab) -> Unit, modifier: Modifier) {
     val c = Gas.colors
-    val tint = if (selected) c.ink else c.sub
+    val on = tab == selected
+    val tint = if (on) c.ink else c.sub
     Column(
-        modifier.height(72.dp).selectable(selected = selected, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        modifier.height(72.dp).selectable(selected = on, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onTab(tab) }),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        GasIcon(icon, tint)
+        GasIcon(tab.icon, tint)
         Spacer(Modifier.height(3.dp))
-        Text(label, style = GasType.tiny, color = tint)
+        Text(tab.label, style = GasType.tiny, color = tint, maxLines = 1)
         Spacer(Modifier.height(3.dp))
-        Box(Modifier.size(5.dp).background(if (selected) c.acc else Color.Transparent, CircleShape))
+        Box(Modifier.size(5.dp).background(if (on) c.acc else Color.Transparent, CircleShape))
     }
 }
 

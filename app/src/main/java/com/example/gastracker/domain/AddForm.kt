@@ -21,6 +21,7 @@ data class AddForm(
     val missedPrevious: Boolean = false,
     val station: String = "",
     val grade: String? = null,
+    val rating: String? = null,
     val notes: String = "",
     /** Null means "use the default from Settings". */
     val detailsOpen: Boolean? = null,
@@ -31,7 +32,7 @@ data class FormEvaluation(
     val fillUp: FillUp?,
     val errors: Map<FormField, String>,
     val total: Double?,
-    /** Canonical miles per gallon for this fill-up, when it is a full tank with a known distance. */
+    /** Canonical miles per gallon (miles per kWh for an electric vehicle) for this fill-up, when it is a full tank with a known distance. */
     val mpg: Double?,
     /** In odometer mode: the miles since the last reading, once it can be worked out. */
     val milesSinceLast: Double?,
@@ -53,10 +54,12 @@ object AddFormLogic {
         val errors = linkedMapOf<FormField, String>()
         if (vehicle == null) errors[FormField.VEHICLE] = "Add a vehicle first"
 
-        val gallons = InputRules.parseNumber(form.volume)?.let { Units.gallonsOf(it, units.volume) }?.takeIf { it > 0 }
-        if (gallons == null) errors[FormField.VOLUME] = "Enter the amount of fuel"
+        // Electricity is entered and stored in kWh and price per kWh, so there is nothing to convert.
+        val electric = vehicle?.isElectric == true
+        val gallons = InputRules.parseNumber(form.volume)?.let { if (electric) it else Units.gallonsOf(it, units.volume) }?.takeIf { it > 0 }
+        if (gallons == null) errors[FormField.VOLUME] = if (electric) "Enter the kWh added" else "Enter the amount of fuel"
 
-        val pricePerGallon = InputRules.parseNumber(form.price)?.takeIf { it >= 0 }?.let { Units.pricePerGallonOf(it, units.volume) }
+        val pricePerGallon = InputRules.parseNumber(form.price)?.takeIf { it >= 0 }?.let { if (electric) it else Units.pricePerGallonOf(it, units.volume) }
         if (pricePerGallon == null) errors[FormField.PRICE] = "Enter the price"
 
         val mode = form.distanceMode ?: defaultMode
@@ -96,6 +99,7 @@ object AddFormLogic {
                 skippedPrevious = form.missedPrevious,
                 station = form.station.trim().ifEmpty { null },
                 grade = form.grade,
+                rating = form.rating,
                 notes = form.notes.trim().ifEmpty { null },
             )
         } else null

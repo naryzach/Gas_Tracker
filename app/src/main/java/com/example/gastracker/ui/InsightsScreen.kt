@@ -38,11 +38,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gastracker.domain.Analytics
 import com.example.gastracker.domain.Efficiency
 import com.example.gastracker.domain.InsightRange
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.Stats
 import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
@@ -71,6 +73,12 @@ fun InsightsScreen(vm: MainViewModel, menu: @Composable () -> Unit) {
     val scope = remember(fillUps, vehicle) { if (vehicle == null) fillUps else fillUps.filter { it.vehicleId == vehicle.id } }
     val inRange = remember(scope, months) { Analytics.inRange(scope, months) }
     val stats = remember(inRange) { Stats.of(inRange) }
+    val electricIds = remember(vehicles) { vehicles.filter { it.isElectric }.map { it.id }.toSet() }
+    // Gas and electricity are measured in different things, so anything that averages an amount or a price is done per kind.
+    val kinds = remember(inRange, electricIds) {
+        Powertrain.entries.filter { p -> inRange.any { (it.vehicleId in electricIds) == (p == Powertrain.ELECTRIC) } }
+    }
+    val power = vehicle?.powertrain ?: Powertrain.GAS
     val change = remember(scope, range, stats) {
         range.months?.let { n ->
             val prev = Analytics.inRange(scope, Analytics.lastMonths(n, end.minusMonths(n.toLong())))
@@ -106,10 +114,15 @@ fun InsightsScreen(vm: MainViewModel, menu: @Composable () -> Unit) {
             val statLine = if (vehicle == null) listOf(
                 stats.fillUps.toString() to "fill-ups",
                 (stats.costPerMile?.let { fmt.costPerDistance(it) } ?: "—") to "per ${units.distance.short}",
-                (stats.averagePricePerGallon?.let { fmt.price(it) } ?: "—") to "avg per ${units.volume.short}",
+                when (kinds.singleOrNull()) {
+                    Powertrain.GAS -> (stats.averagePricePerGallon?.let { fmt.unitPrice(it, Powertrain.GAS) } ?: "—") to "avg per ${units.volume.short}"
+                    Powertrain.ELECTRIC -> (stats.averagePricePerGallon?.let { fmt.unitPrice(it, Powertrain.ELECTRIC) } ?: "—") to "avg per kWh"
+                    // With both kinds there is no single price to quote, so show the distance covered instead.
+                    else -> fmt.distance(stats.totalMiles, 0) to "${units.distance.short} driven"
+                },
             ) else listOf(
                 stats.fillUps.toString() to "fill-ups",
-                fmt.efficiencyValue(vm.efficiencyOf(stats.averageMpg)) to "avg ${units.efficiency.label}",
+                fmt.efficiencyNumber(stats.averageMpg, power) to "avg ${fmt.efficiencyLabel(power)}",
                 (stats.costPerMile?.let { fmt.costPerDistance(it) } ?: "—") to "per ${units.distance.short}",
             )
             HeroBlock(
@@ -126,42 +139,60 @@ fun InsightsScreen(vm: MainViewModel, menu: @Composable () -> Unit) {
                 return@Column
             }
 
-            // ---- price per volume ----
-            val monthlyPrice = remember(inRange, months) { Analytics.monthlyAveragePrice(inRange, months) }
-            val priceValues = monthlyPrice.map { p -> p?.let { fmt.priceValue(it) } }
-            val known = priceValues.withIndex().filter { it.value != null }
-            Section(
-                "Price per ${units.volume.short}",
-                badge = if (known.size >= 2) {
-                    val first = known.first(); val last = known.last()
-                    val ch = Analytics.percentChange(last.value!!, first.value!!)
-                    if (ch != null && abs(ch) >= 1) {
-                        (if (ch > 0) "▲ " else "▼ ") + abs(ch).roundToInt() + "% since " + months[first.index].month.getDisplayName(TextStyle.SHORT, locale)
-                    } else null
-                } else null,
-                badgeWarn = (known.lastOrNull()?.value ?: 0.0) > (known.firstOrNull()?.value ?: 0.0),
-            ) {
-                if (known.size >= 2) {
-                    LineChart(
-                        points = priceValues.mapIndexed { i, v -> LinePoint((i + 0.5f) / months.size, v) },
-                        yLabel = { fmt.axisAmount(it, 2) },
-                        lastLabel = fmt.axisAmount(known.last().value!!, 2),
-                    )
-                    MonthLabels(months)
-                } else {
-                    Text("Fill up in two different months to see how prices move.", style = GasType.body, color = c.sub)
+            // ---- price per gallon or per kWh, one chart for each kind of vehicle in view ----
+            kinds.forEach { kind ->
+                val ofKind = remember(inRange, electricIds, kind) { inRange.filter { (it.vehicleId in electricIds) == (kind == Powertrain.ELECTRIC) } }
+                val monthlyPrice = remember(ofKind, months) { Analytics.monthlyAveragePrice(ofKind, months) }
+                val priceValues = monthlyPrice.map { p -> p?.let { fmt.unitPriceValue(it, kind) } }
+                val known = priceValues.withIndex().filter { it.value != null }
+                val decimals = if (kind == Powertrain.ELECTRIC) 3 else 2
+                val perUnit = fmt.energyUnit(kind)
+                Section(
+                    "Price per $perUnit",
+                    badge = if (known.size >= 2) {
+                        val first = known.first(); val last = known.last()
+                        val ch = Analytics.percentChange(last.value!!, first.value!!)
+                        if (ch != null && abs(ch) >= 1) {
+                            (if (ch > 0) "▲ " else "▼ ") + abs(ch).roundToInt() + "% since " + months[first.index].month.getDisplayName(TextStyle.SHORT, locale)
+                        } else null
+                    } else null,
+                    badgeWarn = (known.lastOrNull()?.value ?: 0.0) > (known.firstOrNull()?.value ?: 0.0),
+                ) {
+                    if (known.size >= 2) {
+                        LineChart(
+                            points = priceValues.mapIndexed { i, v -> LinePoint((i + 0.5f) / months.size, v) },
+                            yLabel = { fmt.axisAmount(it, decimals) },
+                            lastLabel = fmt.axisAmount(known.last().value!!, decimals),
+                            tips = priceValues.mapIndexed { i, v ->
+                                v?.let { ChartTip(months[i].month.getDisplayName(TextStyle.FULL, locale) + " " + months[i].year, fmt.axisAmount(it, if (kind == Powertrain.ELECTRIC) 3 else 2) + " per $perUnit") }
+                            },
+                        )
+                        MonthLabels(months)
+                    } else {
+                        Text("Fill up in two different months to see how prices move.", style = GasType.body, color = c.sub)
+                    }
                 }
             }
 
             // ---- spend by month ----
             val spend = remember(inRange, months) { Analytics.monthlySpend(inRange, months) }
-            val barSeries = remember(spend, vehicles, vehicle) {
-                (if (vehicle != null) listOf(vehicle) else vehicles).mapNotNull { v ->
-                    spend[v.id]?.let { values -> BarSeries(v.color.asColor(), values) }
+            val seriesVehicles = remember(spend, vehicles, vehicle) { (if (vehicle != null) listOf(vehicle) else vehicles).filter { spend.containsKey(it.id) } }
+            val barSeries = remember(seriesVehicles, spend) { seriesVehicles.map { v -> BarSeries(v.color.asColor(), spend.getValue(v.id)) } }
+            val barTips = remember(barSeries, seriesVehicles, months, fmt, locale) {
+                months.indices.map { i ->
+                    val total = barSeries.sumOf { it.values.getOrElse(i) { 0.0 } }
+                    if (total <= 0) null else ChartTip(
+                        months[i].month.getDisplayName(TextStyle.FULL, locale) + " " + months[i].year,
+                        fmt.money(total),
+                        lines = if (seriesVehicles.size > 1) seriesVehicles.mapIndexedNotNull { k, v ->
+                            val share = barSeries[k].values.getOrElse(i) { 0.0 }
+                            if (share > 0) TipLine(barSeries[k].color, v.name + "  " + fmt.money(share)) else null
+                        } else emptyList(),
+                    )
                 }
             }
             Section("Spend by month", legend = if (vehicle == null) vehicles.filter { spend.containsKey(it.id) } else emptyList()) {
-                StackedBarChart(barSeries, months.size, yLabel = { fmt.axisAmount(it) })
+                StackedBarChart(barSeries, months.size, yLabel = { fmt.axisAmount(it) }, tips = barTips)
                 MonthLabels(months)
             }
 
@@ -172,14 +203,15 @@ fun InsightsScreen(vm: MainViewModel, menu: @Composable () -> Unit) {
                     val startDay = months.first().atDay(1).toEpochDay()
                     val endDay = months.last().atEndOfMonth().toEpochDay()
                     val span = (endDay - startDay).coerceAtLeast(1)
-                    val points = intervals.mapNotNull { iv ->
-                        Analytics.parseDate(iv.date)?.let { d -> LinePoint(((d.toEpochDay() - startDay).toFloat() / span), vm.efficiencyOf(iv.mpg)) }
-                    }
-                    Section("Efficiency · ${units.efficiency.label}") {
+                    val dated = intervals.mapNotNull { iv -> Analytics.parseDate(iv.date)?.let { d -> d to iv } }
+                    val points = dated.map { (d, iv) -> LinePoint(((d.toEpochDay() - startDay).toFloat() / span), fmt.efficiencyOf(iv.mpg, power)) }
+                    val dateFormat = DateTimeFormatter.ofPattern("MMM d, yyyy", locale)
+                    Section("Efficiency · ${fmt.efficiencyLabel(power)}") {
                         LineChart(
                             points = points, yLabel = { fmt.efficiencyValue(it) },
-                            referenceLine = vm.efficiencyOf(stats.averageMpg),
+                            referenceLine = fmt.efficiencyOf(stats.averageMpg, power),
                             lastLabel = points.lastOrNull()?.y?.let { fmt.efficiencyValue(it) },
+                            tips = dated.map { (d, iv) -> ChartTip(d.format(dateFormat), fmt.efficiencyFull(iv.mpg, power)) },
                         )
                         MonthLabels(months)
                     }

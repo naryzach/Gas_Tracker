@@ -5,7 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -44,6 +47,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val UNITS = "settings/units"
     const val APPEARANCE = "settings/appearance"
+    const val CHOICES = "settings/choices"
     const val BACKUP = "settings/backup"
     const val BACKUP_SERVER = "settings/backup/server"
     fun vehicle(id: Long) = "vehicle/$id"
@@ -66,26 +70,21 @@ private fun NavController.push(route: String) {
     navigate(route) { launchSingleTop = true }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GasApp(vm: MainViewModel) {
     val c = Gas.colors
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val showBar = route in BAR_ROUTES
+    // While typing in a search box the bar would just float above the keyboard; the Add screen keeps it, as it holds Save.
+    val showBar = route in BAR_ROUTES && !(WindowInsets.isImeVisible && route != Routes.ADD)
     val onAdd = route == Routes.ADD
     val backupVm: BackupViewModel = viewModel()
     val toast = vm.toast
     val form = vm.form
 
-    val menu: @Composable () -> Unit = {
-        OverflowMenu(
-            onHistory = { nav.push(Routes.HISTORY) },
-            onCompare = { nav.push(Routes.COMPARE) },
-            onData = { nav.push(Routes.SETTINGS) },
-            onSettings = { nav.push(Routes.SETTINGS) },
-        )
-    }
+    val menu: @Composable () -> Unit = { SettingsButton { nav.push(Routes.SETTINGS) } }
 
     Box(Modifier.fillMaxSize().background(c.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -100,13 +99,15 @@ fun GasApp(vm: MainViewModel) {
                     GarageScreen(vm, onOpenVehicle = { nav.push(Routes.vehicle(it)) }, onAddVehicle = { nav.push(Routes.vehicleEdit(0)) }, menu = menu)
                 }
                 composable(Routes.HISTORY) { HistoryScreen(vm, onOpenEntry = { nav.push(Routes.entry(it)) }, menu = menu) }
-                composable(Routes.COMPARE) { CompareScreen(vm, onBack = { nav.popBackStack() }) }
+                composable(Routes.COMPARE) { CompareScreen(vm, menu = menu) }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         vm, backupVm, onBack = { nav.popBackStack() }, onUnits = { nav.push(Routes.UNITS) },
                         onAppearance = { nav.push(Routes.APPEARANCE) }, onBackup = { nav.push(Routes.BACKUP) },
+                        onChoices = { nav.push(Routes.CHOICES) },
                     )
                 }
+                composable(Routes.CHOICES) { ChoicesScreen(vm, onBack = { nav.popBackStack() }) }
                 composable(Routes.BACKUP) { BackupScreen(vm, backupVm, onBack = { nav.popBackStack() }, onServer = { nav.push(Routes.BACKUP_SERVER) }) }
                 composable(Routes.BACKUP_SERVER) { BackupServerScreen(vm, backupVm, onBack = { nav.popBackStack() }) }
                 composable(Routes.UNITS) { UnitsScreen(vm, onBack = { nav.popBackStack() }) }
@@ -135,12 +136,25 @@ fun GasApp(vm: MainViewModel) {
             if (showBar) {
                 val hasInput = form.volume.isNotEmpty() || form.price.isNotEmpty() || form.trip.isNotEmpty() || form.odometer.isNotEmpty()
                 GasBottomBar(
-                    insightsSelected = route == Routes.INSIGHTS,
-                    garageSelected = route == Routes.GARAGE,
+                    selected = when (route) {
+                        Routes.INSIGHTS -> BarTab.INSIGHTS
+                        Routes.HISTORY -> BarTab.HISTORY
+                        Routes.COMPARE -> BarTab.COMPARE
+                        Routes.GARAGE -> BarTab.GARAGE
+                        else -> null
+                    },
                     centerLook = if (onAdd) CenterLook.SAVE else CenterLook.ADD,
                     centerDim = onAdd && !hasInput,
-                    onInsights = { nav.goTop(Routes.INSIGHTS) },
-                    onGarage = { nav.goTop(Routes.GARAGE) },
+                    onTab = { tab ->
+                        nav.goTop(
+                            when (tab) {
+                                BarTab.INSIGHTS -> Routes.INSIGHTS
+                                BarTab.HISTORY -> Routes.HISTORY
+                                BarTab.COMPARE -> Routes.COMPARE
+                                BarTab.GARAGE -> Routes.GARAGE
+                            },
+                        )
+                    },
                     onCenter = { if (onAdd) vm.saveFillUp() else nav.goTop(Routes.ADD) },
                 )
             }

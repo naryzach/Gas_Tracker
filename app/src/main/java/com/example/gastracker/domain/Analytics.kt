@@ -95,6 +95,20 @@ object Outliers {
         return OutlierHint(fillUp.id, typicalGallons, typicalMpg, suggestion)
     }
 
+    /** Fill-ups that can be compared with [vehicleId]'s: those of vehicles that run on the same thing. */
+    fun sameKind(all: List<FillUp>, vehicles: List<Vehicle>, vehicleId: Long): List<FillUp> {
+        val electricIds = vehicles.filter { it.isElectric }.map { it.id }.toSet()
+        val electric = vehicleId in electricIds
+        return all.filter { (it.vehicleId in electricIds) == electric }
+    }
+
+    /** Like [checkAll], but gas and electric vehicles are judged separately, since their amounts and efficiencies don't compare. */
+    fun checkAll(all: List<FillUp>, vehicles: List<Vehicle>, minHistory: Int = 5): Map<Long, OutlierHint> {
+        val electricIds = vehicles.filter { it.isElectric }.map { it.id }.toSet()
+        val (electric, gas) = all.partition { it.vehicleId in electricIds }
+        return checkAll(gas, minHistory) + checkAll(electric, minHistory)
+    }
+
     /** Hints for every fill-up that looks out of place, keyed by fill-up id. */
     fun checkAll(all: List<FillUp>, minHistory: Int = 5): Map<Long, OutlierHint> {
         val mpgById = Efficiency.mpgByFillUp(all)

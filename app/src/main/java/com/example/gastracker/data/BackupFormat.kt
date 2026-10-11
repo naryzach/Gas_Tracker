@@ -2,11 +2,14 @@ package com.example.gastracker.data
 
 import com.example.gastracker.InputRules
 import com.example.gastracker.domain.AppPrefs
+import com.example.gastracker.domain.ChoiceLists
 import com.example.gastracker.domain.CurrencySetting
 import com.example.gastracker.domain.DistanceUnit
 import com.example.gastracker.domain.EfficiencyUnit
+import com.example.gastracker.domain.ElectricEfficiencyUnit
 import com.example.gastracker.domain.FillUp
 import com.example.gastracker.domain.PaletteId
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.ThemeMode
 import com.example.gastracker.domain.UnitSettings
 import com.example.gastracker.domain.Vehicle
@@ -35,7 +38,7 @@ data class BackupData(
  */
 object BackupFormat {
     const val FORMAT = "gas-tracker-backup"
-    const val VERSION = 1
+    const val VERSION = 2
 
     class FormatException(message: String) : Exception(message)
 
@@ -71,6 +74,7 @@ object BackupFormat {
                     put("name", v.name)
                     put("type", v.type.key)
                     put("color", v.color)
+                    put("powertrain", v.powertrain.key)
                     v.make?.let { put("make", it) }
                     v.model?.let { put("model", it) }
                     v.year?.let { put("year", it) }
@@ -93,6 +97,7 @@ object BackupFormat {
                     put("skippedPrevious", f.skippedPrevious)
                     f.station?.let { put("station", it) }
                     f.grade?.let { put("grade", it) }
+                    f.rating?.let { put("rating", it) }
                     f.notes?.let { put("notes", it) }
                 })
             }
@@ -105,9 +110,11 @@ object BackupFormat {
                 put("distance", p.units.distance.name)
                 put("volume", p.units.volume.name)
                 put("efficiency", p.units.efficiency.name)
+                put("electricEfficiency", p.units.electricEfficiency.name)
                 put("currency", p.currency.code)
                 put("openDetailsByDefault", p.openDetailsByDefault)
                 put("odometerByDefault", p.odometerByDefault)
+                put("choices", JSONObject().also { o -> p.choices.customLists().toSortedMap().forEach { (k, items) -> o.put(k, JSONArray(items)) } })
             })
         }
         return root.toString(1)
@@ -144,6 +151,7 @@ object BackupFormat {
                     year = if (o.has("year") && !o.isNull("year")) o.getInt("year") else null,
                     tankGallons = o.dbl("tankGallons"), fuelType = o.str("fuelType"),
                     startOdometerMiles = o.dbl("startOdometerMiles"),
+                    powertrain = Powertrain.fromKey(o.str("powertrain")),
                 )
             }
             val ids = vehicles.map { it.id }.toSet()
@@ -162,7 +170,7 @@ object BackupFormat {
                     vehicleId = vehicleId, date = date, gallons = gallons, pricePerGallon = price, tripMiles = trip,
                     odometerMiles = o.dbl("odometerMiles"),
                     fullTank = o.optBoolean("fullTank", true), skippedPrevious = o.optBoolean("skippedPrevious", false),
-                    station = o.str("station"), grade = o.str("grade"), notes = o.str("notes"),
+                    station = o.str("station"), grade = o.str("grade"), notes = o.str("notes"), rating = o.str("rating"),
                 )
             }
             val prefs = root.optJSONObject("settings")?.let { s ->
@@ -171,14 +179,22 @@ object BackupFormat {
                     themeMode = pick(ThemeMode.entries.toTypedArray(), s.str("themeMode"), ThemeMode.SYSTEM),
                     palette = pick(PaletteId.entries.toTypedArray(), s.str("palette"), PaletteId.SPORT),
                     wallpaperColors = s.optBoolean("wallpaperColors", false),
-                    units = UnitSettings(
-                        pick(DistanceUnit.entries.toTypedArray(), s.str("distance"), DistanceUnit.MILES),
-                        pick(VolumeUnit.entries.toTypedArray(), s.str("volume"), VolumeUnit.US_GALLON),
-                        pick(EfficiencyUnit.entries.toTypedArray(), s.str("efficiency"), EfficiencyUnit.MPG_US),
-                    ),
+                    units = pick(EfficiencyUnit.entries.toTypedArray(), s.str("efficiency"), EfficiencyUnit.MPG_US).let { efficiency ->
+                        UnitSettings(
+                            pick(DistanceUnit.entries.toTypedArray(), s.str("distance"), DistanceUnit.MILES),
+                            pick(VolumeUnit.entries.toTypedArray(), s.str("volume"), VolumeUnit.US_GALLON),
+                            efficiency,
+                            pick(ElectricEfficiencyUnit.entries.toTypedArray(), s.str("electricEfficiency"), ElectricEfficiencyUnit.defaultFor(efficiency)),
+                        )
+                    },
                     currency = CurrencySetting(s.str("currency") ?: "USD"),
                     openDetailsByDefault = s.optBoolean("openDetailsByDefault", false),
                     odometerByDefault = s.optBoolean("odometerByDefault", false),
+                    choices = ChoiceLists.fromSaved(
+                        s.optJSONObject("choices")?.let { o ->
+                            o.keys().asSequence().associateWith { k -> o.optJSONArray(k)?.let { a -> (0 until a.length()).map { i -> a.optString(i) } }.orEmpty() }
+                        }.orEmpty(),
+                    ),
                 )
             }
             return BackupData(root.optString("createdAt"), root.optString("appVersion"), vehicles, fillUps, prefs)

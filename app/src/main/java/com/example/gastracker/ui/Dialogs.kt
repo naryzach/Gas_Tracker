@@ -7,7 +7,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.ImeAction
+import com.example.gastracker.domain.ChoiceLists
 import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import java.time.Instant
@@ -28,6 +37,31 @@ fun DatePickDialog(initial: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: (
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Gas.colors.sub) } },
     ) { DatePicker(state) }
+}
+
+/** Asks for one short piece of text, such as the name of a new fuel grade. */
+@Composable
+fun TextInputDialog(
+    title: String, label: String, placeholder: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit, confirmLabel: String = "Add",
+) {
+    val c = Gas.colors
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun submit() { if (text.isNotBlank()) { onConfirm(text); onDismiss() } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.bg,
+        title = { Text(title, style = GasType.heading, color = c.ink) },
+        text = {
+            GasTextField(
+                text, { text = it.take(ChoiceLists.MAX_LENGTH) }, label, placeholder = placeholder,
+                imeAction = ImeAction.Done, keyboardActions = KeyboardActions(onDone = { submit() }), focusRequester = focus,
+            )
+        },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { submit() }) { Text(confirmLabel, color = if (text.isNotBlank()) c.accText else c.sub) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.sub) } },
+    )
 }
 
 @Composable

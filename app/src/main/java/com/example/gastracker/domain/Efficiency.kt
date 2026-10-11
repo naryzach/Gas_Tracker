@@ -9,7 +9,7 @@ data class Interval(
     val gallons: Double,
     val cost: Double,
 ) {
-    /** Miles per US gallon, the canonical efficiency. */
+    /** Miles per US gallon, the canonical efficiency (miles per kWh for an electric vehicle). */
     val mpg: Double get() = miles / gallons
 }
 

@@ -8,10 +8,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.gastracker.domain.AppPrefs
+import com.example.gastracker.domain.ChoiceLists
 import com.example.gastracker.domain.CurrencySetting
 import com.example.gastracker.domain.DistanceUnit
 import com.example.gastracker.domain.EfficiencyUnit
+import com.example.gastracker.domain.ElectricEfficiencyUnit
+import com.example.gastracker.domain.OptionKind
 import com.example.gastracker.domain.PaletteId
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.ThemeMode
 import com.example.gastracker.domain.UnitSettings
 import com.example.gastracker.domain.VolumeUnit
@@ -29,10 +33,29 @@ class AppSettings(private val context: Context) {
         val distance = stringPreferencesKey("unit_distance")
         val volume = stringPreferencesKey("unit_volume")
         val efficiency = stringPreferencesKey("unit_efficiency")
+        val electric = stringPreferencesKey("unit_electric_efficiency")
         val currency = stringPreferencesKey("currency")
         val details = booleanPreferencesKey("open_details_default")
         val odometer = booleanPreferencesKey("odometer_default")
         val lastVehicle = longPreferencesKey("last_vehicle_id")
+        fun choice(power: Powertrain, kind: OptionKind) = stringPreferencesKey("choices_" + ChoiceLists.key(power, kind))
+    }
+
+    private val unitSeparator = '\u001F'
+
+    private fun readChoices(p: Preferences): ChoiceLists = ChoiceLists.fromSaved(
+        buildMap {
+            ChoiceLists.allKeys.forEach { (power, kind) ->
+                p[Keys.choice(power, kind)]?.let { put(ChoiceLists.key(power, kind), it.split(unitSeparator).filter(String::isNotEmpty)) }
+            }
+        },
+    )
+
+    private fun writeChoices(p: androidx.datastore.preferences.core.MutablePreferences, choices: ChoiceLists) {
+        ChoiceLists.allKeys.forEach { (power, kind) ->
+            if (choices.isCustom(power, kind)) p[Keys.choice(power, kind)] = choices.of(power, kind).joinToString(unitSeparator.toString())
+            else p.remove(Keys.choice(power, kind))
+        }
     }
 
     private inline fun <reified E : Enum<E>> Preferences.enum(key: Preferences.Key<String>, default: E): E =
@@ -43,14 +66,18 @@ class AppSettings(private val context: Context) {
             themeMode = p.enum(Keys.theme, ThemeMode.SYSTEM),
             palette = p.enum(Keys.palette, PaletteId.SPORT),
             wallpaperColors = p[Keys.wallpaper] ?: false,
-            units = UnitSettings(
-                distance = p.enum(Keys.distance, DistanceUnit.MILES),
-                volume = p.enum(Keys.volume, VolumeUnit.US_GALLON),
-                efficiency = p.enum(Keys.efficiency, EfficiencyUnit.MPG_US),
-            ),
+            units = p.enum(Keys.efficiency, EfficiencyUnit.MPG_US).let { efficiency ->
+                UnitSettings(
+                    distance = p.enum(Keys.distance, DistanceUnit.MILES),
+                    volume = p.enum(Keys.volume, VolumeUnit.US_GALLON),
+                    efficiency = efficiency,
+                    electricEfficiency = p.enum(Keys.electric, ElectricEfficiencyUnit.defaultFor(efficiency)),
+                )
+            },
             currency = CurrencySetting(p[Keys.currency] ?: "USD"),
             openDetailsByDefault = p[Keys.details] ?: false,
             odometerByDefault = p[Keys.odometer] ?: false,
+            choices = readChoices(p),
             lastVehicleId = p[Keys.lastVehicle] ?: 0L,
         )
     }
@@ -61,6 +88,7 @@ class AppSettings(private val context: Context) {
     suspend fun setCurrency(code: String) { context.settingsDataStore.edit { it[Keys.currency] = code } }
     suspend fun setOpenDetailsByDefault(on: Boolean) { context.settingsDataStore.edit { it[Keys.details] = on } }
     suspend fun setOdometerByDefault(on: Boolean) { context.settingsDataStore.edit { it[Keys.odometer] = on } }
+    suspend fun setChoices(choices: ChoiceLists) { context.settingsDataStore.edit { writeChoices(it, choices) } }
     suspend fun setLastVehicle(id: Long) { context.settingsDataStore.edit { it[Keys.lastVehicle] = id } }
 
     suspend fun setUnits(units: UnitSettings) {
@@ -68,6 +96,7 @@ class AppSettings(private val context: Context) {
             it[Keys.distance] = units.distance.name
             it[Keys.volume] = units.volume.name
             it[Keys.efficiency] = units.efficiency.name
+            it[Keys.electric] = units.electricEfficiency.name
         }
     }
 
@@ -80,9 +109,11 @@ class AppSettings(private val context: Context) {
             it[Keys.distance] = p.units.distance.name
             it[Keys.volume] = p.units.volume.name
             it[Keys.efficiency] = p.units.efficiency.name
+            it[Keys.electric] = p.units.electricEfficiency.name
             it[Keys.currency] = p.currency.code
             it[Keys.details] = p.openDetailsByDefault
             it[Keys.odometer] = p.odometerByDefault
+            writeChoices(it, p.choices)
         }
     }
 }

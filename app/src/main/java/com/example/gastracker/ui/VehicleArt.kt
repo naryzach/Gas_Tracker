@@ -188,7 +188,7 @@ private fun darken(c: Color, keep: Float) = Color(c.red * keep, c.green * keep, 
 
 /** A vehicle illustration in [color]. Width comes from the modifier; height follows the drawing's proportions. */
 @Composable
-fun VehicleArt(type: VehicleType, color: Color, modifier: Modifier = Modifier) {
+fun VehicleArt(type: VehicleType, color: Color, modifier: Modifier = Modifier, electric: Boolean = false) {
     val shapes = remember(type) { shapesFor(type) }
     val paths = remember(type) {
         shapes.map { s ->
@@ -204,8 +204,25 @@ fun VehicleArt(type: VehicleType, color: Color, modifier: Modifier = Modifier) {
         val scale = size.width / 240f
         withTransform({ scale(scale, scale, Offset.Zero) }) {
             shapes.forEachIndexed { i, shape -> drawShape(shape, paths[i], color, dark) }
+            if (electric) drawElectricBadge()
         }
     }
+}
+
+/** A green disc with a white lightning bolt in the top right corner of the drawing. */
+private fun DrawScope.drawElectricBadge() {
+    val center = Offset(213f, 27f)
+    drawCircle(Color.White, radius = 21f, center = center)
+    drawCircle(Color(0xFF12B886), radius = 18.5f, center = center)
+    val bolt = listOf(13f to 2f, 4f to 14f, 11f to 14f, 10f to 22f, 19f to 10f, 12f to 10f)
+    val path = Path()
+    bolt.forEachIndexed { i, (x, y) ->
+        val px = center.x + (x - 11.5f) * 0.82f
+        val py = center.y + (y - 12f) * 0.82f
+        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+    }
+    path.close()
+    drawPath(path, Color.White)
 }
 
 private fun resolve(t: Tone, body: Color, dark: Color): Color = when (t.role) {

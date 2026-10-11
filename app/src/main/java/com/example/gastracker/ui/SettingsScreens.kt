@@ -43,6 +43,7 @@ import com.example.gastracker.data.backup.BackupHealth
 import com.example.gastracker.domain.CurrencySetting
 import com.example.gastracker.domain.DistanceUnit
 import com.example.gastracker.domain.EfficiencyUnit
+import com.example.gastracker.domain.ElectricEfficiencyUnit
 import com.example.gastracker.domain.PaletteId
 import com.example.gastracker.domain.ThemeMode
 import com.example.gastracker.domain.UnitPreset
@@ -81,6 +82,7 @@ internal fun SettingsRow(icon: IconDef?, title: String, value: String?, onClick:
 @Composable
 fun SettingsScreen(
     vm: MainViewModel, backup: BackupViewModel, onBack: () -> Unit, onUnits: () -> Unit, onAppearance: () -> Unit, onBackup: () -> Unit,
+    onChoices: () -> Unit,
 ) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val backupConfig by backup.config.collectAsStateWithLifecycle()
@@ -107,6 +109,8 @@ fun SettingsScreen(
             SectionLabel("Adding fill-ups")
             ToggleRow("Open \"More details\" by default", "For people who log the station and notes every time", prefs.openDetailsByDefault, vm::setOpenDetailsByDefault)
             ToggleRow("Enter odometer instead of trip", "The default way to enter distance", prefs.odometerByDefault, vm::setOdometerByDefault)
+            Hairline(Modifier.padding(start = ScreenPadding + 4.dp, top = 6.dp))
+            SettingsRow(GasIcons.Pencil, "Grades, octane and charging", "Edit choices", onChoices)
 
             SectionLabel("Your data")
             Hairline(Modifier.padding(start = ScreenPadding + 4.dp))
@@ -209,6 +213,12 @@ fun UnitsScreen(vm: MainViewModel, onBack: () -> Unit) {
                         { vm.setUnits(units.copy(efficiency = eff[it])) })
                     Segmented(eff.map { it.label }.drop(2), (eff.indexOf(units.efficiency) - 2).takeIf { it >= 0 } ?: -1,
                         { vm.setUnits(units.copy(efficiency = eff[it + 2])) })
+                    Caps("Electric efficiency")
+                    val electric = ElectricEfficiencyUnit.entries
+                    Segmented(electric.map { it.label }.take(2), electric.indexOf(units.electricEfficiency).takeIf { it < 2 } ?: -1,
+                        { vm.setUnits(units.copy(electricEfficiency = electric[it])) })
+                    Segmented(electric.map { it.label }.drop(2), (electric.indexOf(units.electricEfficiency) - 2).takeIf { it >= 0 } ?: -1,
+                        { vm.setUnits(units.copy(electricEfficiency = electric[it + 2])) })
                 }
             }
         }

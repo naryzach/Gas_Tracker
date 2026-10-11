@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gastracker.InputRules
 import com.example.gastracker.domain.FillUp
 import com.example.gastracker.domain.Stats
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.Units
 import com.example.gastracker.domain.Vehicle
 import com.example.gastracker.domain.VehicleColors
@@ -69,14 +70,14 @@ fun GarageScreen(vm: MainViewModel, onOpenVehicle: (Long) -> Unit, onAddVehicle:
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(Modifier.width(128.dp).clip(RoundedCornerShape(10.dp)).background(c.bg).padding(horizontal = 6.dp, vertical = 10.dp)) {
-                        VehicleArt(v.type, v.color.asColor(), Modifier.fillMaxWidth())
+                        VehicleArt(v.type, v.color.asColor(), Modifier.fillMaxWidth(), electric = v.isElectric)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(v.name, style = GasType.heading.copy(fontSize = 20.sp), color = c.ink, maxLines = 1)
-                        Text("${v.type.label} · ${stats.fillUps} fill-up" + if (stats.fillUps == 1) "" else "s", style = GasType.small, color = c.sub)
+                        Text("${v.typeLabel} · ${stats.fillUps} fill-up" + if (stats.fillUps == 1) "" else "s", style = GasType.small, color = c.sub)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            Stat(fmt.efficiencyValue(vm.efficiencyOf(stats.averageMpg)), "avg ${prefs.units.efficiency.label}")
+                            Stat(fmt.efficiencyNumber(stats.averageMpg, v.powertrain), "avg ${fmt.efficiencyLabel(v.powertrain)}")
                             Stat(stats.costPerMile?.let { fmt.costPerDistance(it) } ?: "—", "per ${prefs.units.distance.short}")
                         }
                     }
@@ -132,13 +133,13 @@ fun VehicleDetailScreen(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.card).padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                VehicleArt(vehicle.type, vehicle.color.asColor(), Modifier.width(250.dp))
+                VehicleArt(vehicle.type, vehicle.color.asColor(), Modifier.width(250.dp), electric = vehicle.isElectric)
                 Spacer(Modifier.height(8.dp))
                 Text(vehicle.name, style = GasType.heading.copy(fontSize = 26.sp), color = c.ink)
-                Text(listOfNotNull(vehicle.description.ifEmpty { null }, vehicle.type.label).joinToString(" · "), style = GasType.small, color = c.sub)
+                Text(listOfNotNull(vehicle.description.ifEmpty { null }, vehicle.typeLabel).joinToString(" · "), style = GasType.small, color = c.sub)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Avg ${prefs.units.efficiency.label}", fmt.efficiencyValue(vm.efficiencyOf(stats.averageMpg)), Modifier.weight(1f))
+                StatTile("Avg ${fmt.efficiencyLabel(vehicle.powertrain)}", fmt.efficiencyNumber(stats.averageMpg, vehicle.powertrain), Modifier.weight(1f))
                 StatTile("Per ${prefs.units.distance.short}", stats.costPerMile?.let { fmt.costPerDistance(it) } ?: "—", Modifier.weight(1f))
                 StatTile("12 months", fmt.money(year.totalSpend), Modifier.weight(1f))
             }
@@ -148,7 +149,13 @@ fun VehicleDetailScreen(
                         Caps("Details", Modifier.weight(1f))
                         Text("Optional", style = GasType.small, color = c.sub)
                     }
-                    val spec = listOf(
+                    val spec = if (vehicle.isElectric) listOf(
+                        "Make" to vehicle.make,
+                        "Model" to vehicle.model,
+                        "Year" to vehicle.year?.toString(),
+                        "Battery" to vehicle.tankGallons?.let { fmt.amountWithUnit(it, vehicle.powertrain) },
+                        "Odometer" to vehicle.startOdometerMiles?.let { fmt.distanceWithUnit(it, 0) },
+                    ) else listOf(
                         "Make" to vehicle.make,
                         "Model" to vehicle.model,
                         "Year" to vehicle.year?.toString(),
@@ -180,14 +187,14 @@ fun VehicleDetailScreen(
                         Row(Modifier.fillMaxWidth().clickable { onOpenEntry(f.id) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(com.example.gastracker.domain.Analytics.parseDate(f.date)?.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.getDefault())) ?: f.date, style = GasType.bodyStrong, color = c.ink)
-                                Text("${fmt.volumeWithUnit(f.gallons)} @ ${fmt.price(f.pricePerGallon)}", style = GasType.small, color = c.sub)
+                                Text("${fmt.amountWithUnit(f.gallons, vehicle.powertrain)} @ ${fmt.unitPrice(f.pricePerGallon, vehicle.powertrain)}", style = GasType.small, color = c.sub)
                             }
                             Text(fmt.money(f.cost), style = GasType.numSmall, color = c.ink)
                         }
                     }
                 }
             }
-            PrimaryButton("Add a fill-up for ${vehicle.name}", { onAddFillUp(vehicle.id) })
+            PrimaryButton(if (vehicle.isElectric) "Log a charge for ${vehicle.name}" else "Add a fill-up for ${vehicle.name}", { onAddFillUp(vehicle.id) })
         }
     }
 }
@@ -201,7 +208,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
     }
 }
 
-private val FUEL_TYPES = listOf("Gasoline", "Diesel", "Hybrid", "Electric")
+private val FUEL_TYPES = listOf("Gasoline", "Diesel", "Hybrid")
 
 /** Create a vehicle ([vehicleId] == 0) or edit one: type, name, color, and optional details. */
 @Composable
@@ -209,16 +216,27 @@ fun VehicleEditScreen(vm: MainViewModel, vehicleId: Long, onClose: () -> Unit, o
     val c = Gas.colors
     val vehicles by vm.vehicles.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val fillUps by vm.fillUps.collectAsStateWithLifecycle()
     val existing = vehicles.firstOrNull { it.id == vehicleId }
     val units = prefs.units
 
+    var power by remember(existing?.id) { mutableStateOf(existing?.powertrain ?: Powertrain.GAS) }
+    // What a number means depends on this, so it can't change once there are fill-ups recorded against the vehicle.
+    val powerLocked = existing != null && fillUps.any { it.vehicleId == existing.id }
     var type by remember(existing?.id) { mutableStateOf(existing?.type ?: VehicleType.CAR) }
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var color by remember(existing?.id) { mutableStateOf(existing?.color ?: VehicleColors.forIndex(vehicles.size)) }
     var make by remember(existing?.id) { mutableStateOf(existing?.make.orEmpty()) }
     var model by remember(existing?.id) { mutableStateOf(existing?.model.orEmpty()) }
     var year by remember(existing?.id) { mutableStateOf(existing?.year?.toString().orEmpty()) }
-    var tank by remember(existing?.id) { mutableStateOf(existing?.tankGallons?.let { Units.volumeOf(it, units.volume).let { v -> "%.1f".format(java.util.Locale.US, v).trimEnd('0').trimEnd('.') } }.orEmpty()) }
+    var tank by remember(existing?.id) {
+        mutableStateOf(
+            existing?.tankGallons?.let { stored ->
+                val shown = if (existing.isElectric) stored else Units.volumeOf(stored, units.volume)
+                "%.1f".format(java.util.Locale.US, shown).trimEnd('0').trimEnd('.')
+            }.orEmpty(),
+        )
+    }
     var fuel by remember(existing?.id) { mutableStateOf(existing?.fuelType) }
     var startOdo by remember(existing?.id) { mutableStateOf(existing?.startOdometerMiles?.let { Units.distanceOf(it, units.distance).toLong().toString() }.orEmpty()) }
     var more by remember(existing?.id) { mutableStateOf(existing?.let { it.make != null || it.model != null || it.year != null || it.tankGallons != null || it.fuelType != null || it.startOdometerMiles != null } ?: false) }
@@ -239,7 +257,18 @@ fun VehicleEditScreen(vm: MainViewModel, vehicleId: Long, onClose: () -> Unit, o
         )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = ScreenPadding).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.soft).padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                VehicleArt(type, color.asColor(), Modifier.width(200.dp))
+                VehicleArt(type, color.asColor(), Modifier.width(200.dp), electric = power == Powertrain.ELECTRIC)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Caps("Runs on")
+                if (powerLocked) {
+                    Text(power.label + " · can't be changed once a vehicle has fill-ups", style = GasType.body, color = c.sub)
+                } else {
+                    Segmented(
+                        Powertrain.entries.map { it.label }, Powertrain.entries.indexOf(power),
+                        { i -> val next = Powertrain.entries[i]; if (next != power) { power = next; tank = ""; if (next == Powertrain.ELECTRIC) fuel = null } },
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Caps("Type")
@@ -277,7 +306,7 @@ fun VehicleEditScreen(vm: MainViewModel, vehicleId: Long, onClose: () -> Unit, o
                 }
             }
             Column {
-                DisclosureRow("More details", "make, model, year, tank size", more, { more = !more }, sidePadding = 4.dp)
+                DisclosureRow("More details", if (power == Powertrain.ELECTRIC) "make, model, year, battery size" else "make, model, year, tank size", more, { more = !more }, sidePadding = 4.dp)
                 if (more) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -286,11 +315,17 @@ fun VehicleEditScreen(vm: MainViewModel, vehicleId: Long, onClose: () -> Unit, o
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GasTextField(year, { v -> if (v.length <= 4 && v.all { it.isDigit() }) year = v }, "Year", Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                            GasTextField(tank, { v -> if (v.all { it.isDigit() || it == '.' || it == ',' }) tank = v }, "Tank size (${units.volume.short})", Modifier.weight(1f), keyboardType = KeyboardType.Decimal)
+                            GasTextField(
+                                tank, { v -> if (v.all { it.isDigit() || it == '.' || it == ',' }) tank = v },
+                                if (power == Powertrain.ELECTRIC) "Battery size (kWh)" else "Tank size (${units.volume.short})",
+                                Modifier.weight(1f), keyboardType = KeyboardType.Decimal,
+                            )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Caps("Fuel type")
-                            ChipChoices(FUEL_TYPES, fuel, { fuel = it })
+                        if (power == Powertrain.GAS) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Caps("Fuel type")
+                                ChipChoices(FUEL_TYPES, fuel, { fuel = it })
+                            }
                         }
                         GasTextField(
                             startOdo, { v -> if (v.all { it.isDigit() || it == '.' || it == ',' }) startOdo = v }, "Starting odometer (${units.distance.short})",
@@ -309,8 +344,9 @@ fun VehicleEditScreen(vm: MainViewModel, vehicleId: Long, onClose: () -> Unit, o
                 val saved = Vehicle(
                     id = existing?.id ?: 0, name = cleanName, type = type, color = color,
                     make = make.trim().ifEmpty { null }, model = model.trim().ifEmpty { null },
-                    year = year.toIntOrNull(), fuelType = fuel,
-                    tankGallons = InputRules.parseNumber(tank)?.takeIf { it > 0 }?.let { Units.gallonsOf(it, units.volume) },
+                    year = year.toIntOrNull(), fuelType = if (power == Powertrain.GAS) fuel else null,
+                    tankGallons = InputRules.parseNumber(tank)?.takeIf { it > 0 }?.let { if (power == Powertrain.ELECTRIC) it else Units.gallonsOf(it, units.volume) },
+                    powertrain = power,
                     startOdometerMiles = InputRules.parseNumber(startOdo)?.takeIf { it > 0 }?.let { Units.milesOf(it, units.distance) },
                 )
                 vm.saveVehicle(saved, onDone = onSaved)

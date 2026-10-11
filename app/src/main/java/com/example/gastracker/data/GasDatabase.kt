@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.gastracker.domain.FillUp
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.Vehicle
 import com.example.gastracker.domain.VehicleType
 
@@ -31,7 +32,8 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
                 "year INTEGER," +
                 "tank_gallons REAL," +
                 "fuel_type TEXT," +
-                "start_odometer REAL)"
+                "start_odometer REAL," +
+                "powertrain TEXT NOT NULL DEFAULT 'gas')"
         )
         db.execSQL(
             "CREATE TABLE fill_ups (" +
@@ -46,18 +48,20 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
                 "skipped_previous INTEGER NOT NULL DEFAULT 0," +
                 "station TEXT," +
                 "grade TEXT," +
-                "notes TEXT)"
+                "notes TEXT," +
+                "rating TEXT)"
         )
         db.execSQL("CREATE INDEX idx_fill_ups_vehicle_date ON fill_ups(vehicle_id, date)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Add one block per schema change, e.g.  if (oldVersion < 2) db.execSQL("ALTER TABLE ... ADD COLUMN ...")
+        if (oldVersion < 2) db.execSQL("ALTER TABLE vehicles ADD COLUMN powertrain TEXT NOT NULL DEFAULT 'gas'")
+        if (oldVersion < 3) db.execSQL("ALTER TABLE fill_ups ADD COLUMN rating TEXT")
     }
 
     companion object {
         const val NAME = "gas_tracker.db"
-        const val VERSION = 1
+        const val VERSION = 3
 
         fun vehicleValues(v: Vehicle) = ContentValues().apply {
             put("name", v.name)
@@ -69,6 +73,7 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
             put("tank_gallons", v.tankGallons)
             put("fuel_type", v.fuelType)
             put("start_odometer", v.startOdometerMiles)
+            put("powertrain", v.powertrain.key)
         }
 
         fun fillUpValues(f: FillUp) = ContentValues().apply {
@@ -83,6 +88,7 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
             put("station", f.station)
             put("grade", f.grade)
             put("notes", f.notes)
+            put("rating", f.rating)
         }
 
         private fun Cursor.string(name: String): String? = getColumnIndexOrThrow(name).let { if (isNull(it)) null else getString(it) }
@@ -100,6 +106,7 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
             tankGallons = c.double("tank_gallons"),
             fuelType = c.string("fuel_type"),
             startOdometerMiles = c.double("start_odometer"),
+            powertrain = Powertrain.fromKey(c.string("powertrain")),
         )
 
         fun readFillUp(c: Cursor) = FillUp(
@@ -115,6 +122,7 @@ class GasDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
             station = c.string("station"),
             grade = c.string("grade"),
             notes = c.string("notes"),
+            rating = c.string("rating"),
         )
     }
 }

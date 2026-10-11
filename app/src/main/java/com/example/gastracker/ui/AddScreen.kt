@@ -30,15 +30,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gastracker.domain.AddFormLogic
+import com.example.gastracker.domain.ChoiceLists
 import com.example.gastracker.domain.DistanceMode
 import com.example.gastracker.domain.FormField
+import com.example.gastracker.domain.OptionKind
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.Units
 import com.example.gastracker.ui.theme.Gas
 import com.example.gastracker.ui.theme.GasType
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-
-private val GRADES = listOf("Regular", "Midgrade", "Premium", "Diesel")
 
 @Composable
 fun AddScreen(
@@ -53,11 +54,14 @@ fun AddScreen(
     val ready by vm.ready.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     var showDate by remember { mutableStateOf(false) }
+    var addingChoice by remember { mutableStateOf<OptionKind?>(null) }
 
     val form = vm.form
     val vehicle = vm.effectiveVehicle()
     val eval = remember(form, vehicle, fillUps, prefs) { vm.evaluate() }
     val units = prefs.units
+    val power = vehicle?.powertrain ?: Powertrain.GAS
+    val electric = power == Powertrain.ELECTRIC
     val mode = form.distanceMode ?: vm.defaultMode()
     val detailsOpen = form.detailsOpen ?: prefs.openDetailsByDefault
     // While editing, the entry itself must not count as the "last" one.
@@ -73,7 +77,11 @@ fun AddScreen(
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = if (editing) "Edit fill-up" else "Fill up",
+            title = when {
+                editing -> if (electric) "Edit charge" else "Edit fill-up"
+                electric -> "Charge up"
+                else -> "Fill up"
+            },
             subtitle = {
                 Row(
                     Modifier.clickable(role = Role.Button) { showDate = true },
@@ -103,19 +111,19 @@ fun AddScreen(
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = if (editing) 16.dp else 110.dp)) {
             ValueRow(
-                label = units.volume.long.replaceFirstChar { it.uppercase() },
+                label = if (electric) "kWh added" else units.volume.long.replaceFirstChar { it.uppercase() },
                 value = form.volume,
                 onValueChange = { v -> vm.updateForm { it.copy(volume = v) } },
-                hint = last?.let { "Last: " + fmt.volumeWithUnit(it.gallons) },
+                hint = last?.let { "Last: " + fmt.amountWithUnit(it.gallons, power) },
                 error = err(FormField.VOLUME),
                 keyboardActions = next,
             )
             ValueRow(
-                label = "Price per ${units.volume.short}",
+                label = "Price per ${fmt.energyUnit(power)}",
                 value = form.price,
                 onValueChange = { v -> vm.updateForm { it.copy(price = v) } },
                 placeholder = "0.00",
-                hint = last?.let { "Last: " + fmt.price(it.pricePerGallon) },
+                hint = last?.let { "Last: " + fmt.unitPrice(it.pricePerGallon, power) },
                 error = err(FormField.PRICE),
                 keyboardActions = next,
             )
@@ -165,25 +173,39 @@ fun AddScreen(
 
             SummaryBlock(
                 leftLabel = "Total", leftValue = eval.total?.let { fmt.money(it) } ?: Formatter_DASH,
-                rightLabel = "Mileage", rightValue = eval.mpg?.let { fmt.efficiencyValue(vm.efficiencyOf(it)) } ?: Formatter_DASH,
-                rightUnit = if (eval.mpg != null) units.efficiency.label else null,
+                rightLabel = if (electric) "Efficiency" else "Mileage",
+                rightValue = if (eval.mpg != null) fmt.efficiencyNumber(eval.mpg, power) else Formatter_DASH,
+                rightUnit = if (eval.mpg != null) fmt.efficiencyLabel(power) else null,
                 modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 16.dp),
             )
 
             ToggleRow(
-                "Full tank", "Keeps ${units.efficiency.label} accurate", form.fullTank,
+                if (electric) "Charged to full" else "Full tank", "Keeps ${fmt.efficiencyLabel(power)} accurate", form.fullTank,
                 onChange = { on -> vm.updateForm { it.copy(fullTank = on) } },
             )
             DisclosureRow(
-                "More details", "station, grade, notes", detailsOpen,
+                "More details", if (electric) "charger, type, speed, notes" else "station, grade, octane, notes", detailsOpen,
                 onToggle = { vm.updateForm { it.copy(detailsOpen = !detailsOpen) } },
             )
             if (detailsOpen) {
                 Column(Modifier.padding(horizontal = ScreenPadding).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    GasTextField(form.station, { v -> vm.updateForm { it.copy(station = v) } }, "Station", placeholder = "Where did you fill up?")
+                    GasTextField(
+                        form.station, { v -> vm.updateForm { it.copy(station = v) } }, power.stationLabel,
+                        placeholder = if (electric) "Where did you charge?" else "Where did you fill up?",
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Caps("Fuel grade")
-                        ChipChoices(GRADES, form.grade, { g -> vm.updateForm { it.copy(grade = g) } })
+                        Caps(power.gradeLabel)
+                        ChipChoices(
+                            ChoiceLists.withSelected(prefs.choices.of(power, OptionKind.GRADE), form.grade), form.grade,
+                            { g -> vm.updateForm { it.copy(grade = g) } }, onAdd = { addingChoice = OptionKind.GRADE },
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Caps(power.ratingLabel)
+                        ChipChoices(
+                            ChoiceLists.withSelected(prefs.choices.of(power, OptionKind.RATING), form.rating), form.rating,
+                            { r -> vm.updateForm { it.copy(rating = r) } }, onAdd = { addingChoice = OptionKind.RATING },
+                        )
                     }
                     GasTextField(
                         form.notes, { v -> vm.updateForm { it.copy(notes = v) } }, "Notes", placeholder = "Anything worth remembering",
@@ -204,6 +226,21 @@ fun AddScreen(
         }
     }
 
+    addingChoice?.let { kind ->
+        val gradeKind = kind == OptionKind.GRADE
+        TextInputDialog(
+            title = "Add " + (if (gradeKind) power.gradeLabel else power.ratingLabel).lowercase(),
+            label = if (gradeKind) power.gradeLabel else power.ratingLabel,
+            placeholder = when {
+                !electric && gradeKind -> "e.g. E85, Super"
+                !electric -> "e.g. 95, 98 RON"
+                gradeKind -> "e.g. Supercharger, CCS"
+                else -> "e.g. 350 kW, 32 A"
+            },
+            onConfirm = { vm.addChoice(power, kind, it, select = true) },
+            onDismiss = { addingChoice = null },
+        )
+    }
     if (showDate) {
         DatePickDialog(form.date, onPick = { d -> vm.updateForm { it.copy(date = d) } }, onDismiss = { showDate = false })
     }

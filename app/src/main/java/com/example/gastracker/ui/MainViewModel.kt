@@ -13,11 +13,14 @@ import com.example.gastracker.data.ImportSummary
 import com.example.gastracker.domain.AddForm
 import com.example.gastracker.domain.AddFormLogic
 import com.example.gastracker.domain.AppPrefs
+import com.example.gastracker.domain.ChoiceLists
 import com.example.gastracker.domain.DistanceMode
 import com.example.gastracker.domain.FillUp
 import com.example.gastracker.domain.Formatter
 import com.example.gastracker.domain.FormEvaluation
+import com.example.gastracker.domain.OptionKind
 import com.example.gastracker.domain.PaletteId
+import com.example.gastracker.domain.Powertrain
 import com.example.gastracker.domain.ThemeMode
 import com.example.gastracker.domain.UnitSettings
 import com.example.gastracker.domain.Units
@@ -81,7 +84,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun defaultMode(): DistanceMode = if (prefs.value.odometerByDefault) DistanceMode.ODOMETER else DistanceMode.TRIP
 
     fun selectVehicle(id: Long) {
-        form = form.copy(vehicleId = id)
+        // A grade or rating chosen for a gas vehicle means nothing for an electric one, and the other way round.
+        val before = effectiveVehicle()?.powertrain
+        val after = vehicles.value.firstOrNull { it.id == id }?.powertrain
+        val sameKind = before == null || after == null || before == after
+        form = form.copy(vehicleId = id, grade = form.grade.takeIf { sameKind }, rating = form.rating.takeIf { sameKind })
         viewModelScope.launch { settings.setLastVehicle(id) }
     }
 
@@ -99,12 +106,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startEdit(fillUpId: Long) {
         val f = fillUps.value.firstOrNull { it.id == fillUpId } ?: return
         val units = prefs.value.units
+        val electric = vehicles.value.firstOrNull { it.id == f.vehicleId }?.isElectric == true
         editingId = f.id
         form = AddForm(
             vehicleId = f.vehicleId,
             date = runCatching { LocalDate.parse(f.date) }.getOrDefault(LocalDate.now()),
-            volume = input(Units.volumeOf(f.gallons, units.volume), 3),
-            price = input(Units.priceOf(f.pricePerGallon, units.volume), 3),
+            volume = input(if (electric) f.gallons else Units.volumeOf(f.gallons, units.volume), 3),
+            price = input(if (electric) f.pricePerGallon else Units.priceOf(f.pricePerGallon, units.volume), 3),
             distanceMode = if (f.odometerMiles != null) DistanceMode.ODOMETER else DistanceMode.TRIP,
             trip = input(Units.distanceOf(f.tripMiles, units.distance), 1),
             odometer = f.odometerMiles?.let { input(Units.distanceOf(it, units.distance), 1) }.orEmpty(),
@@ -112,8 +120,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             missedPrevious = f.skippedPrevious,
             station = f.station.orEmpty(),
             grade = f.grade,
+            rating = f.rating,
             notes = f.notes.orEmpty(),
-            detailsOpen = f.station != null || f.grade != null || f.notes != null || f.skippedPrevious,
+            detailsOpen = f.station != null || f.grade != null || f.rating != null || f.notes != null || f.skippedPrevious,
         )
         showFormErrors = false
     }
@@ -151,7 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val id = repo.addFillUp(fillUp)
             val parts = buildList {
                 add(fmt.money(fillUp.cost))
-                result.mpg?.let { add(fmt.efficiencyWithUnit(it, 1.0)) }
+                result.mpg?.let { add(fmt.efficiencyFull(it, vehicle?.powertrain ?: Powertrain.GAS)) }
             }
             toast = Toast("Saved · " + parts.joinToString(" · "), undoFillUpId = id)
             form = AddForm(vehicleId = fillUp.vehicleId, detailsOpen = form.detailsOpen, distanceMode = form.distanceMode)
@@ -200,6 +209,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setCurrency(code: String) { viewModelScope.launch { settings.setCurrency(code) } }
     fun setOpenDetailsByDefault(on: Boolean) { viewModelScope.launch { settings.setOpenDetailsByDefault(on) } }
     fun setOdometerByDefault(on: Boolean) { viewModelScope.launch { settings.setOdometerByDefault(on) } }
+
+    /** Adds a choice to one of the chip lists and, when [select] is set, picks it for the fill-up being logged. */
+    fun addChoice(power: Powertrain, kind: OptionKind, text: String, select: Boolean = false) {
+        val cleaned = ChoiceLists.clean(text) ?: return
+        viewModelScope.launch { settings.setChoices(prefs.value.choices.added(power, kind, cleaned)) }
+        if (select) {
+            val shown = prefs.value.choices.of(power, kind).firstOrNull { it.equals(cleaned, ignoreCase = true) } ?: cleaned
+            form = if (kind == OptionKind.GRADE) form.copy(grade = shown) else form.copy(rating = shown)
+        }
+    }
+
+    fun removeChoice(power: Powertrain, kind: OptionKind, item: String) {
+        viewModelScope.launch { settings.setChoices(prefs.value.choices.removed(power, kind, item)) }
+    }
+
+    fun resetChoices(power: Powertrain, kind: OptionKind) {
+        viewModelScope.launch { settings.setChoices(prefs.value.choices.reset(power, kind)) }
+    }
 
     // ---- import and export ----
 
