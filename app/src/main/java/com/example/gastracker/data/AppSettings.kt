@@ -1,0 +1,73 @@
+package com.example.gastracker.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.gastracker.domain.AppPrefs
+import com.example.gastracker.domain.CurrencySetting
+import com.example.gastracker.domain.DistanceUnit
+import com.example.gastracker.domain.EfficiencyUnit
+import com.example.gastracker.domain.PaletteId
+import com.example.gastracker.domain.ThemeMode
+import com.example.gastracker.domain.UnitSettings
+import com.example.gastracker.domain.VolumeUnit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "settings")
+
+/** Settings stored on the device; every change is saved immediately and observed as a Flow. */
+class AppSettings(private val context: Context) {
+    private object Keys {
+        val theme = stringPreferencesKey("theme_mode")
+        val palette = stringPreferencesKey("palette")
+        val wallpaper = booleanPreferencesKey("wallpaper_colors")
+        val distance = stringPreferencesKey("unit_distance")
+        val volume = stringPreferencesKey("unit_volume")
+        val efficiency = stringPreferencesKey("unit_efficiency")
+        val currency = stringPreferencesKey("currency")
+        val details = booleanPreferencesKey("open_details_default")
+        val odometer = booleanPreferencesKey("odometer_default")
+        val lastVehicle = longPreferencesKey("last_vehicle_id")
+    }
+
+    private inline fun <reified E : Enum<E>> Preferences.enum(key: Preferences.Key<String>, default: E): E =
+        this[key]?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
+
+    val prefs: Flow<AppPrefs> = context.dataStore.data.map { p ->
+        AppPrefs(
+            themeMode = p.enum(Keys.theme, ThemeMode.SYSTEM),
+            palette = p.enum(Keys.palette, PaletteId.SPORT),
+            wallpaperColors = p[Keys.wallpaper] ?: false,
+            units = UnitSettings(
+                distance = p.enum(Keys.distance, DistanceUnit.MILES),
+                volume = p.enum(Keys.volume, VolumeUnit.US_GALLON),
+                efficiency = p.enum(Keys.efficiency, EfficiencyUnit.MPG_US),
+            ),
+            currency = CurrencySetting(p[Keys.currency] ?: "USD"),
+            openDetailsByDefault = p[Keys.details] ?: false,
+            odometerByDefault = p[Keys.odometer] ?: false,
+            lastVehicleId = p[Keys.lastVehicle] ?: 0L,
+        )
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) { context.dataStore.edit { it[Keys.theme] = mode.name } }
+    suspend fun setPalette(palette: PaletteId) { context.dataStore.edit { it[Keys.palette] = palette.name } }
+    suspend fun setWallpaperColors(on: Boolean) { context.dataStore.edit { it[Keys.wallpaper] = on } }
+    suspend fun setCurrency(code: String) { context.dataStore.edit { it[Keys.currency] = code } }
+    suspend fun setOpenDetailsByDefault(on: Boolean) { context.dataStore.edit { it[Keys.details] = on } }
+    suspend fun setOdometerByDefault(on: Boolean) { context.dataStore.edit { it[Keys.odometer] = on } }
+    suspend fun setLastVehicle(id: Long) { context.dataStore.edit { it[Keys.lastVehicle] = id } }
+
+    suspend fun setUnits(units: UnitSettings) {
+        context.dataStore.edit {
+            it[Keys.distance] = units.distance.name
+            it[Keys.volume] = units.volume.name
+            it[Keys.efficiency] = units.efficiency.name
+        }
+    }
+}
