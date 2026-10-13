@@ -48,7 +48,11 @@ CSV carries fill-ups and vehicles. A backup file also carries units, theme and t
 
 **Store listing**
 - Category: Auto & Vehicles. Free, no in-app purchases.
-- App icon 512 x 512 PNG, feature graphic 1024 x 500, at least two phone screenshots.
+- Graphics are ready in `docs/play-store/`:
+  - `icon-512.png`: the app icon (512 x 512 PNG).
+  - `feature-graphic-1024x500.png`: the banner (24-bit PNG, no transparency).
+  - `screenshots/01` to `07`: phone screenshots (1080 x 2160, 24-bit PNG, no transparency) in the suggested order: Fill up, Insights, Charge up, Garage, Compare, History search, dark mode. Play accepts a longest side up to twice the shortest, and these are exactly 2:1.
+  - All screenshots use made-up vehicles and data, not real fill-ups. Play recommends at least four screenshots; seven are included and you can leave some out.
 - Short description (80 characters max) and full description (see below).
 - Contact email.
 
