@@ -17,3 +17,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Output of Android Studio's signed-build wizard
+/app/release/
