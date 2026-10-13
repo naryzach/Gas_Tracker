@@ -13,11 +13,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.example.gastracker"
+    namespace = "com.naryzach.gastracker"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.example.gastracker"
+        applicationId = "com.naryzach.gastracker"
         minSdk = 26
         targetSdk = 36
         versionCode = 2
