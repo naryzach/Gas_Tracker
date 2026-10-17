@@ -8,13 +8,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,8 +92,13 @@ fun GasApp(vm: MainViewModel) {
 
     val menu: @Composable () -> Unit = { SettingsButton { nav.push(Routes.SETTINGS) } }
 
+    // The app draws edge to edge. Content stays clear of the status bar, a camera cutout, and in landscape a cutout or
+    // navigation bar at the side; the bottom edge is handled below (bar, or the NavHost when the bar is hidden).
+    val edges = WindowInsets.statusBars.union(WindowInsets.displayCutout).union(WindowInsets.navigationBars)
+        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(edges).imePadding()) {
             NavHost(
                 nav, startDestination = Routes.ADD,
                 // Screens without the bar still need to stay clear of the system gesture area.

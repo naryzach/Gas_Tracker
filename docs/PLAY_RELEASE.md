@@ -7,8 +7,10 @@ Application ID: `com.naryzach.gastracker` (debug builds are `com.naryzach.gastra
 | Item | State |
 | --- | --- |
 | Application ID and code package | `com.naryzach.gastracker` for both |
-| Version | `versionCode 2`, `versionName 2.0` in `app/build.gradle.kts`. Raise `versionCode` for every upload. |
+| Version | `versionCode 3`, `versionName 2.0.1` in `app/build.gradle.kts`. Raise `versionCode` for every upload (Play already has 2). |
 | Target SDK | 36. Google requires API 36 for new apps and updates from 31 Aug 2026. |
+| Code shrinking | R8 is on for release builds (`isMinifyEnabled` and `isShrinkResources`, rules in `app/proguard-rules.pro`). It cleared Play's "DEX code optimization" warning about obfuscation at 1%. The bundle carries its mapping file (`BUNDLE-METADATA/.../proguard.map`), so Play Console de-obfuscates crash reports on its own. |
+| Edge to edge | `MainActivity` calls `enableEdgeToEdge()`; `GasApp` pads for the status bar, camera cutout, side navigation bar (landscape), bottom navigation bar and keyboard. Checked in portrait and landscape with a cutout and 3-button navigation. |
 | Native code | Only two small AndroidX libraries, both 16 KB page-size aligned (Play requires this). |
 | Permissions | Internet (only for a NAS server the user sets up), plus the network-state, wake-lock and boot permissions WorkManager needs for scheduled backups. No location, contacts, storage, camera or ads. |
 | Foreground services | None are used, so Play's foreground-service declaration does not apply. |
