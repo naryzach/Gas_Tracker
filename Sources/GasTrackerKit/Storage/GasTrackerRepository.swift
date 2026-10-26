@@ -50,13 +50,16 @@ public final class GasTrackerRepository: @unchecked Sendable {
         defer { lock.unlock() }
 
         guard let data = try? Data(contentsOf: dbFile) else {
-            // Seed a sample default vehicle if empty
-            if vehicles.isEmpty {
-                let defaultVehicle = Vehicle(id: 1, name: "Primary Car", type: .car, color: VehicleColors.choices[0], make: "Toyota", model: "Corolla", year: 2022, powertrain: .gas)
-                self.vehicles = [defaultVehicle]
-                self.selectedVehicleId = 1
-                saveLocked()
-            }
+            let defaultVehicle = Vehicle(id: 1, name: "Toyota RAV4", type: .suv, color: VehicleColors.choices[0], make: "Toyota", model: "RAV4", year: 2023, tankGallons: 14.5, powertrain: .gas)
+            self.vehicles = [defaultVehicle]
+            self.selectedVehicleId = 1
+            self.fillUps = [
+                FillUp(id: 1, vehicleId: 1, date: "2026-10-01", gallons: 11.2, pricePerGallon: 3.45, tripMiles: 380.0, odometerMiles: 14200.0, fullTank: true, skippedPrevious: false, station: "Chevron", grade: "Regular", notes: "Highway commute"),
+                FillUp(id: 2, vehicleId: 1, date: "2026-10-08", gallons: 10.6, pricePerGallon: 3.42, tripMiles: 372.0, odometerMiles: 14572.0, fullTank: true, skippedPrevious: false, station: "Shell", grade: "Regular", notes: "City driving"),
+                FillUp(id: 3, vehicleId: 1, date: "2026-10-15", gallons: 10.9, pricePerGallon: 3.49, tripMiles: 388.0, odometerMiles: 14960.0, fullTank: true, skippedPrevious: false, station: "Costco Gas", grade: "Regular", notes: "Weekend trip"),
+                FillUp(id: 4, vehicleId: 1, date: "2026-10-22", gallons: 11.1, pricePerGallon: 3.52, tripMiles: 395.0, odometerMiles: 15355.0, fullTank: true, skippedPrevious: false, station: "Chevron", grade: "Regular", notes: "Commute")
+            ]
+            saveLocked()
             return
         }
 
