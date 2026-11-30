@@ -20,3 +20,12 @@ keystore.properties
 
 # Output of Android Studio's signed-build wizard
 /app/release/
+
+# Never commit signing material, local config, build outputs or local data
+*.apk
+*.aab
+*.hprof
+*.db
+/dist/
+.kotlin/
+/.idea/

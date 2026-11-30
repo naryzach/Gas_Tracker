@@ -2,6 +2,7 @@ package com.naryzach.gastracker.data.backup
 
 import android.annotation.SuppressLint
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -11,7 +12,9 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
@@ -28,26 +31,46 @@ object WebDavTls {
     /**
      * Does the TLS handshake with [host] and returns the certificate it presents, without sending any request
      * (so no username or password ever goes to a server that hasn't been trusted yet).
+     *
+     * The trust manager used here can never accept a certificate: it notes the one the server presents and then
+     * rejects it, so the handshake always ends in an error that is deliberately ignored. (An empty "trust everything"
+     * manager would work too, but it is exactly the pattern that security scanners, including Google Play's, treat as unsafe.)
      */
-    @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager") // only to read the certificate; nothing is ever sent over this connection
     fun fetchCertificate(host: String, port: Int, timeoutMs: Int = 10_000): X509Certificate {
-        val acceptAnything = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(acceptAnything), null) }
-        val socket = context.socketFactory.createSocket() as SSLSocket
-        socket.use {
+        val inspector = CertificateInspector()
+        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(inspector), null) }
+        var refused: SSLException? = null
+        (context.socketFactory.createSocket() as SSLSocket).use {
             it.soTimeout = timeoutMs
             it.connect(InetSocketAddress(host, port), timeoutMs)
             runCatching {
                 // Name the server in the handshake so a host with several sites hands over the right certificate.
                 it.sslParameters = it.sslParameters.apply { serverNames = listOf(SNIHostName(host)) }
             }
-            it.startHandshake()
-            return it.session.peerCertificates.first() as X509Certificate
+            try {
+                it.startHandshake()
+            } catch (e: SSLException) {
+                refused = e // expected: the inspector always rejects, after recording the certificate
+            }
         }
+        return inspector.leaf ?: throw (refused ?: IOException("The server didn't present a certificate."))
+    }
+
+    /** Records the server's certificate and then refuses it. It never trusts anything. */
+    @SuppressLint("CustomX509TrustManager") // trusts nothing: it only writes the certificate down and then refuses it
+    private class CertificateInspector : X509TrustManager {
+        @Volatile var leaf: X509Certificate? = null
+
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+            throw CertificateException("Client certificates are not used.")
+        }
+
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            leaf = chain.firstOrNull()
+            throw CertificateException("Inspecting the certificate only; the connection is not trusted.")
+        }
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
     @SuppressLint("CustomX509TrustManager") // defers to the system's own checks; adds only the one certificate the user chose to trust
