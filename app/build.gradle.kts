@@ -44,7 +44,7 @@ android {
         }
         release {
             signingConfig = signingConfigs.findByName("release")
-            // R8 shrinks, optimises and obfuscates the code (Play flags apps whose code is barely obfuscated).
+            // R8 shrinks, optimizes and obfuscates the code (Play flags apps whose code is barely obfuscated).
             // The bundle carries the mapping file, so Play Console can still de-obfuscate crash reports.
             isMinifyEnabled = true
             isShrinkResources = true

@@ -28,8 +28,8 @@ class MonotoneCubicTest {
         segs.forEachIndexed { i, s ->
             val lo = minOf(pts[i].second, pts[i + 1].second)
             val hi = maxOf(pts[i].second, pts[i + 1].second)
-            assertTrue("control point 1 stays between neighbours", s[1] in lo..hi)
-            assertTrue("control point 2 stays between neighbours", s[3] in lo..hi)
+            assertTrue("control point 1 stays between neighbors", s[1] in lo..hi)
+            assertTrue("control point 2 stays between neighbors", s[3] in lo..hi)
         }
     }
 

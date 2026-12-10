@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 object MonotoneCubic {
     /**
      * Sorts points by x and merges any that share an x position (averaging their y), because the
-     * interpolation divides by the gap between neighbours and breaks when that gap is zero.
+     * interpolation divides by the gap between neighbors and breaks when that gap is zero.
      */
     fun prepare(points: List<Pair<Float, Float>>, minGap: Float = 1e-3f): List<Pair<Float, Float>> {
         val sorted = points.sortedBy { it.first }

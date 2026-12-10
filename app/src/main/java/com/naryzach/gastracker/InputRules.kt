@@ -3,7 +3,7 @@ package com.naryzach.gastracker
 import java.util.Locale
 
 /**
- * Validation and normalisation for user-entered and imported values.
+ * Validation and normalization for user-entered and imported values.
  * Pure Kotlin (no Android types) so it can be unit tested on the JVM.
  */
 object InputRules {

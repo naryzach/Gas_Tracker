@@ -69,7 +69,7 @@ private fun IconBadge(icon: IconDef) {
 }
 
 /**
- * One place backups can go. Before it is set up it is a single tap target; afterwards it shows what it is,
+ * One place backups can go. Before it is set up it is a single tap target; afterward it shows what it is,
  * lets it be paused, changed or removed.
  */
 @Composable
@@ -331,7 +331,7 @@ fun BackupServerScreen(vm: MainViewModel, backup: BackupViewModel, onBack: () ->
                         if (test.changed) {
                             "The certificate no longer matches the one you trusted. That can be normal if the server renewed it, but it can also mean someone is intercepting the connection. Only continue if you know why it changed."
                         } else {
-                            "Your phone doesn't recognise who vouches for this server's security certificate. That's normal for a NAS at home. Check that the fingerprint below matches the one your server shows before trusting it."
+                            "Your phone doesn't recognize who vouches for this server's security certificate. That's normal for a NAS at home. Check that the fingerprint below matches the one your server shows before trusting it."
                         },
                         style = GasType.body, color = if (test.changed) c.warn else c.sub,
                     )

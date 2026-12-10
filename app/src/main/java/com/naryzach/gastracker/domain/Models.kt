@@ -14,7 +14,7 @@ package com.naryzach.gastracker.domain
 enum class Powertrain(
     val key: String,
     val label: String,
-    /** What to call a place where it is refuelled or charged. */
+    /** What to call a place where it is refueled or charged. */
     val stationLabel: String,
     /** What to call the choice made at that place: fuel grade, or kind of charger. */
     val gradeLabel: String,

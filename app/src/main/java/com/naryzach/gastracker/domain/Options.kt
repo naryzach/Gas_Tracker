@@ -60,7 +60,7 @@ data class ChoiceLists(private val custom: Map<String, List<String>> = emptyMap(
         fun withSelected(options: List<String>, selected: String?): List<String> =
             if (selected.isNullOrBlank() || options.any { it.equals(selected, ignoreCase = true) }) options else options + selected
 
-        /** Rebuilds the lists from what was saved, dropping anything unrecognised. */
+        /** Rebuilds the lists from what was saved, dropping anything unrecognized. */
         fun fromSaved(saved: Map<String, List<String>>): ChoiceLists {
             val valid = allKeys.map { (p, k) -> key(p, k) }.toSet()
             return ChoiceLists(

@@ -49,7 +49,7 @@ class BackupFormatTest {
     }
 
     @Test
-    fun `file names sort by time and are recognised`() {
+    fun `file names sort by time and are recognized`() {
         val t = ZonedDateTime.of(2026, 10, 10, 15, 30, 0, 0, ZoneId.of("America/Los_Angeles"))
         val name = BackupFormat.fileName(t)
         assertEquals("gas-tracker-backup-2026-10-10-1530.json", name)

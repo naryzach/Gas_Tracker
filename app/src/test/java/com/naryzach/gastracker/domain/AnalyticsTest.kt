@@ -19,7 +19,7 @@ class AnalyticsTest {
     }
 
     @Test
-    fun `monthly spend is totalled per vehicle and month`() {
+    fun `monthly spend is totaled per vehicle and month`() {
         val data = listOf(
             fill(1, "2026-06-08", 11.186, 357.2, 5.19),
             fill(2, "2026-06-11", 3.288, 166.9, 4.87, vehicle = 2),

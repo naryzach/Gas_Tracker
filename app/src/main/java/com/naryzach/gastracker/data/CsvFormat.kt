@@ -72,7 +72,7 @@ object CsvFormat {
 
     // ---- reading ----
 
-    /** Splits one CSV line into fields, honouring quoted fields. */
+    /** Splits one CSV line into fields, honoring quoted fields. */
     fun splitLine(line: String): List<String> {
         val fields = mutableListOf<String>()
         val current = StringBuilder()

@@ -35,7 +35,7 @@ class OutliersTest {
     }
 
     @Test
-    fun `too little history means no judgement`() {
+    fun `too little history means no judgment`() {
         val few = car.take(3)
         val odd = fill(1, "2026-09-02", 3.1, 153.1)
         assertNull(Outliers.check(odd, few + odd))

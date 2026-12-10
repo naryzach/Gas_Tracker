@@ -68,7 +68,7 @@ class BarSeries(val color: Color, val values: List<Double>)
 /** What the little bubble says when a point or bar on a chart is touched. */
 class ChartTip(val title: String, val value: String, val lines: List<TipLine> = emptyList())
 
-/** An extra line in a bubble, with a coloured dot (such as one vehicle's share of a month). */
+/** An extra line in a bubble, with a colored dot (such as one vehicle's share of a month). */
 class TipLine(val color: Color, val text: String)
 
 /** The gap on the left of every chart where the value labels sit. Month labels line up with the plot beside it. */
@@ -97,7 +97,7 @@ internal fun columnAt(touchX: Float, left: Float, slot: Float, count: Int): Int 
 private fun chartLabelStyle(color: Color, size: Float = 9.5f, weight: FontWeight = FontWeight.SemiBold) =
     TextStyle(fontFamily = GasType.family, fontSize = size.sp, fontWeight = weight, color = color)
 
-/** Draws [tip] as a dark bubble centred above (or, when there is no room, below) [anchor], kept inside the chart. */
+/** Draws [tip] as a dark bubble centered above (or, when there is no room, below) [anchor], kept inside the chart. */
 private fun DrawScope.drawTip(measurer: TextMeasurer, tip: ChartTip, anchor: Offset, halfWidth: Float, ink: Color, bg: Color) {
     val padX = 10.dp.toPx(); val padY = 7.dp.toPx(); val gap = 12.dp.toPx(); val dot = 4.dp.toPx(); val lineGap = 3.dp.toPx()
     val title = measurer.measure(tip.title, chartLabelStyle(bg.copy(alpha = 0.72f), 10.5f, FontWeight.SemiBold))

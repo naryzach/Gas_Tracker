@@ -446,7 +446,7 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, actio
 
 enum class CenterLook { SAVE, ADD }
 
-/** The four places on the bar, two either side of the centre button. */
+/** The four places on the bar, two either side of the center button. */
 enum class BarTab(val label: String, val icon: IconDef) {
     INSIGHTS("Insights", GasIcons.Insights),
     HISTORY("History", GasIcons.History),

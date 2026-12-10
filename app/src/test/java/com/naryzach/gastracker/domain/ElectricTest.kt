@@ -79,7 +79,7 @@ class ElectricTest {
     }
 
     @Test
-    fun `an electric vehicle is labelled as one`() {
+    fun `an electric vehicle is labeled as one`() {
         assertEquals("Electric car", tesla.typeLabel)
         assertEquals("Electric SUV", tesla.copy(type = VehicleType.SUV).typeLabel)
         assertEquals("Electric motorcycle", tesla.copy(type = VehicleType.MOTORCYCLE).typeLabel)

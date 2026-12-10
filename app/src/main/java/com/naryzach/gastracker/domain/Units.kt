@@ -109,7 +109,7 @@ fun Units.electricEfficiency(miles: Double, kwh: Double, unit: ElectricEfficienc
 /** Miles per gallon-equivalent (MPGe) for an electric vehicle's miles per kWh, so it can sit beside a gas vehicle. */
 fun Units.mpgEquivalent(milesPerKwh: Double): Double = milesPerKwh * KWH_PER_GALLON_EQUIVALENT
 
-/** Currency shown next to amounts. Amounts are never converted, only labelled. */
+/** Currency shown next to amounts. Amounts are never converted, only labeled. */
 data class CurrencySetting(val code: String = "USD") {
     fun symbol(locale: Locale = Locale.getDefault()): String =
         runCatching { Currency.getInstance(code).getSymbol(locale) }.getOrDefault(code)
