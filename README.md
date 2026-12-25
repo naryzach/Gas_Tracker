@@ -1,6 +1,6 @@
 # Gas Tracker
 
-An Android app for logging fuel and charging. Add vehicles, record each fill-up or charge, and see what you spend and how efficiently each vehicle runs. Data stays on the phone unless you set up a backup.
+Android and iOS apps for logging fuel and charging. Add vehicles, record each fill-up or charge, and see what you spend and how efficiently each vehicle runs. Data stays on your device unless you set up a backup.
 
 <p>
   <img src="docs/play-store/screenshots/01-fill-up.png" alt="Fill up" width="200">
@@ -70,4 +70,4 @@ app/src/test/                unit tests
 docs/play-store/             store icon, feature graphic and screenshots
 ```
 
-The UI is Jetpack Compose with Material 3. Settings are kept in DataStore, scheduled backups run through WorkManager, and WebDAV uses OkHttp.
+The UI is Jetpack Compose with Material 3 on Android and native SwiftUI (`ios/`) on iOS (iOS 16+, full v2.0.2 feature & Sport design parity). Settings are kept in DataStore on Android and JSON + Keychain on iOS, and WebDAV uses OkHttp on Android and `URLSession` + `Network` SHA-256 TLS pinning on iOS. See [ios/README.md](ios/README.md) for iOS build and test instructions.

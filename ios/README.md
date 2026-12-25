@@ -1,18 +1,28 @@
 # GasTracker (iOS)
 
-Native Swift / SwiftUI implementation of Gas Tracker for iOS, replicated from the Android version with full iOS-native features:
-- **Fill-ups Tracker**: Fuel & electric charge logging, full-tank and missed-fill-up support, trip mileage, and odometer tracking.
-- **Insights & Analytics**: Built-in Swift Charts for efficiency over time, monthly spending bars, price trends, and key efficiency statistics.
-- **Garage**: Multi-vehicle management with custom accent colors, vehicle types (Car, SUV, Truck, Van, Motorcycle, Scooter), and powertrain options (Gas vs EV).
-- **Compare**: Cross-vehicle side-by-side efficiency and total cost analysis.
-- **Data & Backup**: Bidirectional CSV import and export 100% compatible with Android Gas Tracker exports, including legacy formats.
+Native Swift / SwiftUI implementation of Gas Tracker for iOS (iOS 16+), at full feature and visual-feel parity with Gas Tracker for Android v2.0.2:
+
+- **Sport Design System**: Bold geometric typography with tabular numerals (`monospacedDigit`), `ThemeMode` (System, Light, Dark), 6 swappable accent palettes (`Sport`, `Fresh`, `Ocean`, `Lime`, `Berry`, `Graphite`), bold dark `HeroBlock` summaries, and a custom bottom bar with 4 tabs (`Insights`, `History`, `Compare`, `Garage`) flanking the raised center **Add / Save** action button.
+- **Fill-ups & EV Charges**: Full unit conversion (US/Imperial gallons, liters, miles, kilometers, MPG, MPG (imp), L/100 km, km/L) and first-class EV support (`kWh`, `mi/kWh`, `km/kWh`, `kWh/100 mi`, `kWh/100 km`) stored in canonical units so switching units never rewrites data. Supports trip vs. odometer mode, full-tank and missed-previous flags, customizable choice chips (`ChoicesView`), and Undo toast on save or delete.
+- **Insights & Interactive Charts**: Timeframe selector (`3M`, `6M`, `12M`, `All`), `MonotoneCubic` smooth line charts with drag-scrub tooltips, stacked per-vehicle monthly spend bars, percent-change badges, and strict gas/EV metric separation under "All Vehicles".
+- **History, Search & Outliers**: Multi-word search (`HistorySearch`) plus structured filters (vehicle, station, grade, date range, outliers, gas/electric), dedicated `EntryDetailView`, and automatic outlier detection (`Outliers`) with one-tap vehicle reassignment suggestions.
+- **Garage & Compare**: Custom `VehicleArtView` vector silhouettes for all 6 vehicle types (Car, SUV, Truck, Van, Motorcycle, Scooter) with EV badges, dedicated `VehicleDetailView`, and side-by-side `CompareView` across cost per distance, efficiency (with MPGe for EVs), and monthly spend.
+- **Backup & WebDAV TLS Pinning**: Android-compatible `BackupFormat` v2 JSON backups with SHA-256 content hashing, Merge or Replace restore with Undo Restore safety snapshots, retention pruning, Backup Health banner and schedule settings, local/iCloud Drive folder backups, and HTTPS-only WebDAV backups with Apple Keychain password storage and self-signed TLS certificate inspection & exact SHA-256 leaf pinning (without any trust-all manager).
+- **CSV Import & Export**: Bidirectional CSV import/export 100% compatible with Android Gas Tracker, including legacy 5-column exports.
 
 ## Building & Testing
 
 ```bash
-# Run unit tests
+# Run GasTrackerKit unit tests
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test
 
-# Build iOS release app
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild -project GasTracker.xcodeproj -scheme GasTracker -destination "generic/platform=iOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -configuration Release build
+# Build iOS Release app (unsigned verification)
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild \
+  -project GasTracker.xcodeproj \
+  -scheme GasTracker \
+  -configuration Release \
+  -destination "generic/platform=iOS" \
+  -derivedDataPath build/DerivedData \
+  CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+  build
 ```

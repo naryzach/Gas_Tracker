@@ -4,245 +4,357 @@ import GasTrackerKit
 #endif
 
 public struct AddFillUpView: View {
-    @Environment(\.dismiss) var dismiss
     @EnvironmentObject var state: AppState
+    @Environment(\.gasColors) private var c
 
-    let existingFillUp: FillUp?
+    public let editing: Bool
 
-    @State private var vehicleId: Int64 = 1
-    @State private var date: Date = Date()
-    @State private var gallonsText: String = ""
-    @State private var priceText: String = ""
-    @State private var totalCostText: String = ""
-    @State private var tripMilesText: String = ""
-    @State private var odometerText: String = ""
-    @State private var fullTank: Bool = true
-    @State private var skippedPrevious: Bool = false
-    @State private var station: String = ""
-    @State private var grade: String = "Regular"
-    @State private var rating: String = "87"
-    @State private var notes: String = ""
+    @State private var showDateSheet = false
+    @State private var addingChoice: OptionKind? = nil
+    @State private var newChoiceText: String = ""
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    public init(existingFillUp: FillUp? = nil) {
-        self.existingFillUp = existingFillUp
+    public init(editing: Bool = false) {
+        self.editing = editing
     }
 
-    private var selectedVehicle: Vehicle? {
-        state.vehicles.first { $0.id == vehicleId } ?? state.vehicles.first
+    private var vehicle: Vehicle? { state.effectiveVehicle() }
+    private var power: Powertrain { vehicle?.powertrain ?? .gas }
+    private var electric: Bool { power == .electric }
+    private var units: UnitSettings { state.prefs.units }
+    private var fmt: GasFormatter { state.formatter }
+    private var eval: FormEvaluation { state.evaluateForm() }
+    private var mode: DistanceMode { state.form.distanceMode ?? state.defaultDistanceMode() }
+    private var detailsOpen: Bool { state.form.detailsOpen ?? state.prefs.openDetailsByDefault }
+
+    private var others: [FillUp] { state.fillUpsExcludingEditing() }
+    private var lastFillUp: FillUp? {
+        vehicle.flatMap { AddFormLogic.lastFillUp(vehicleId: $0.id, fillUps: others) }
+    }
+    private var typicalTrip: (Double, Double)? {
+        vehicle.flatMap { AddFormLogic.typicalTrip(vehicleId: $0.id, fillUps: others) }
     }
 
-    private var isElectric: Bool {
-        selectedVehicle?.isElectric ?? false
+    private func errorFor(_ field: FormField) -> String? {
+        state.showFormErrors ? eval.errors[field] : nil
+    }
+
+    private var parsedDate: Date {
+        AnalyticsEngine.parseDate(state.form.date) ?? Date()
+    }
+
+    private var formattedHeaderDate: String {
+        let df = DateFormatter()
+        df.dateFormat = "EEE, MMM d"
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        return df.string(from: parsedDate)
+    }
+
+    private var screenTitle: String {
+        if editing {
+            return electric ? "Edit charge" : "Edit fill-up"
+        }
+        return electric ? "Charge up" : "Fill up"
     }
 
     public var body: some View {
-        NavigationStack {
-            Form {
-                // Vehicle selection
-                Section(header: Text("Vehicle")) {
-                    Picker("Select Vehicle", selection: $vehicleId) {
-                        ForEach(state.vehicles) { v in
-                            Text(v.name).tag(v.id)
+        VStack(spacing: 0) {
+            ScreenHeader(
+                screenTitle,
+                subtitle: {
+                    Button {
+                        showDateSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(formattedHeaderDate)
+                                .font(GasType.bodyStrongFont)
+                                .foregroundColor(c.ink)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(c.ink)
                         }
                     }
-                    .onChange(of: vehicleId) { newId in
-                        updateDefaultsForVehicle(newId)
-                    }
-
-                    DatePicker("Date", selection: $date, displayedComponents: [.date])
-                }
-
-                // Volume & Price
-                Section(header: Text(isElectric ? "Charge Details" : "Fuel Details")) {
-                    HStack {
-                        Text(isElectric ? "Energy (kWh)" : "Volume (\(state.repository.unitSettings.volume.short))")
-                        Spacer()
-                        TextField("0.00", text: $gallonsText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .onChange(of: gallonsText) { _ in recalculateTotal() }
-                    }
-
-                    HStack {
-                        Text(isElectric ? "Price per kWh" : "Price per \(state.repository.unitSettings.volume.short)")
-                        Spacer()
-                        TextField("0.000", text: $priceText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .onChange(of: priceText) { _ in recalculateTotal() }
-                    }
-
-                    HStack {
-                        Text("Total Cost")
-                        Spacer()
-                        Text(state.repository.currencySymbol + (totalCostText.isEmpty ? "0.00" : totalCostText))
-                            .fontWeight(.bold)
-                            .foregroundColor(.primary)
+                    .buttonStyle(.plain)
+                },
+                trailing: {
+                    if editing {
+                        SquareIconButton(systemName: "xmark", label: "Close") {
+                            state.cancelEdit()
+                            state.pop()
+                        }
+                    } else {
+                        SettingsButton { state.push(.settings) }
                     }
                 }
+            )
 
-                // Mileage
-                Section(header: Text("Distance & Odometer")) {
-                    HStack {
-                        Text("Trip Distance (\(state.repository.unitSettings.distance.short))")
-                        Spacer()
-                        TextField("0.0", text: $tripMilesText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
+            if state.vehicles.isEmpty {
+                Spacer()
+                EmptyStateView(
+                    title: "Add your first vehicle",
+                    bodyText: "Pick a type and a color, then log a fill-up in a few seconds."
+                ) {
+                    PrimaryButton(text: "Add a vehicle", icon: "plus") {
+                        state.push(.vehicleEdit(nil))
                     }
+                }
+                Spacer()
+            } else {
+                VehicleTabs(
+                    vehicles: state.vehicles,
+                    selectedId: vehicle?.id,
+                    onSelect: { state.selectFormVehicle(id: $0) },
+                    onAdd: { state.push(.vehicleEdit(nil)) }
+                )
 
-                    HStack {
-                        Text("Odometer Reading")
-                        Spacer()
-                        TextField("Optional", text: $odometerText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .onChange(of: odometerText) { newOdo in
-                                computeTripFromOdometer(newOdo)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Volume / kWh
+                        ValueRow(
+                            label: electric ? "kWh added" : units.volume.long.capitalized,
+                            value: $state.form.volume,
+                            hint: lastFillUp.map { "Last: \(fmt.amountWithUnit($0.gallons, powertrain: power))" },
+                            error: errorFor(.volume),
+                            placeholder: "0.0"
+                        )
+
+                        // Price per unit
+                        ValueRow(
+                            label: "Price per \(fmt.energyUnit(power))",
+                            value: $state.form.price,
+                            hint: lastFillUp.map { "Last: \(fmt.unitPrice($0.pricePerGallon, powertrain: power))" },
+                            error: errorFor(.price),
+                            placeholder: "0.00"
+                        )
+
+                        // Distance mode toggle
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Distance")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(c.sub)
+                                Text("How you track it")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(c.sub)
                             }
+                            Spacer()
+                            GasSegmented(
+                                options: ["Trip", "Odometer"],
+                                selected: mode == .trip ? 0 : 1
+                            ) { idx in
+                                state.form.distanceMode = (idx == 0) ? .trip : .odometer
+                            }
+                            .frame(width: 188)
+                        }
+                        .padding(.horizontal, ScreenPadding)
+                        .padding(.vertical, 10)
+                        Hairline()
+
+                        if mode == .trip {
+                            let distWord = units.distance.long.capitalized
+                            let tripHint: String? = typicalTrip.map { lo, hi in
+                                let a = Int((UnitsConverter.distanceOf(miles: lo, unit: units.distance) / 10.0).rounded()) * 10
+                                let b = Int((UnitsConverter.distanceOf(miles: hi, unit: units.distance) / 10.0).rounded()) * 10
+                                return "Typical: \(a) to \(b)"
+                            }
+                            ValueRow(
+                                label: "\(distWord) driven",
+                                value: $state.form.trip,
+                                hint: tripHint,
+                                error: errorFor(.distance),
+                                placeholder: "0.0"
+                            )
+                        } else {
+                            ValueRow(
+                                label: "Odometer now",
+                                value: $state.form.odometer,
+                                hint: eval.previousOdometerMiles.map { "Last: \(fmt.distanceWithUnit($0, decimals: 0))" }
+                                    ?? "Your first reading is a starting point",
+                                error: errorFor(.odometer),
+                                placeholder: "0"
+                            )
+                            if let sinceLast = eval.milesSinceLast {
+                                HStack {
+                                    GasPill("\(fmt.distanceWithUnit(sinceLast, decimals: 0)) since your last fill-up")
+                                    Spacer()
+                                }
+                                .padding(.horizontal, ScreenPadding)
+                                .padding(.top, 10)
+                            }
+                        }
+
+                        // Bold live SummaryBlock
+                        SummaryBlock(
+                            leftLabel: "Total",
+                            leftValue: eval.total.map { fmt.money($0) } ?? GasFormatter.dash,
+                            rightLabel: electric ? "Efficiency" : "Mileage",
+                            rightValue: eval.mpg != nil ? fmt.efficiencyNumber(canonical: eval.mpg, powertrain: power) : GasFormatter.dash,
+                            rightUnit: eval.mpg != nil ? fmt.efficiencyLabel(power) : nil
+                        )
+                        .padding(.horizontal, ScreenPadding)
+                        .padding(.vertical, 16)
+
+                        ToggleRow(
+                            title: electric ? "Charged to full" : "Full tank",
+                            subtitle: "Keeps \(fmt.efficiencyLabel(power)) accurate",
+                            isOn: $state.form.fullTank
+                        )
+
+                        DisclosureRow(
+                            title: "More details",
+                            summary: electric ? "charger, type, speed, notes" : "station, grade, octane, notes",
+                            expanded: detailsOpen
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                state.form.detailsOpen = !detailsOpen
+                            }
+                        }
+
+                        if detailsOpen {
+                            VStack(alignment: .leading, spacing: 14) {
+                                GasTextField(
+                                    value: $state.form.station,
+                                    label: power.stationLabel,
+                                    placeholder: electric ? "Where did you charge?" : "Where did you fill up?"
+                                )
+
+                                let savedStations = state.prefs.choices.of(power, .station)
+                                if !savedStations.isEmpty {
+                                    ChipChoices(
+                                        options: savedStations,
+                                        selected: state.form.station.isEmpty ? nil : state.form.station,
+                                        onSelect: { picked in
+                                            state.form.station = picked ?? ""
+                                        }
+                                    )
+                                }
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    CapsLabel(power.gradeLabel)
+                                    ChipChoices(
+                                        options: ChoiceLists.withSelected(state.prefs.choices.of(power, .grade), selected: state.form.grade),
+                                        selected: state.form.grade,
+                                        onSelect: { state.form.grade = $0 },
+                                        onAdd: { addingChoice = .grade; newChoiceText = "" }
+                                    )
+                                }
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    CapsLabel(power.ratingLabel)
+                                    ChipChoices(
+                                        options: ChoiceLists.withSelected(state.prefs.choices.of(power, .rating), selected: state.form.rating),
+                                        selected: state.form.rating,
+                                        onSelect: { state.form.rating = $0 },
+                                        onAdd: { addingChoice = .rating; newChoiceText = "" }
+                                    )
+                                }
+
+                                GasTextField(
+                                    value: $state.form.notes,
+                                    label: "Notes",
+                                    placeholder: "Anything worth remembering",
+                                    singleLine: false,
+                                    minHeight: 84
+                                )
+                            }
+                            .padding(.horizontal, ScreenPadding)
+                            .padding(.bottom, 8)
+
+                            ToggleRow(
+                                title: "I missed logging the last fill-up",
+                                subtitle: "Skips efficiency for this one so it stays honest",
+                                isOn: $state.form.missedPrevious
+                            )
+                        }
+
+                        Spacer().frame(height: editing ? 20 : 40)
                     }
-
-                    Toggle(isElectric ? "Charged to 100%" : "Full Tank (Filled completely)", isOn: $fullTank)
-                    Toggle("Missed Previous Fill-up", isOn: $skippedPrevious)
                 }
+                .scrollDismissesKeyboard(.interactively)
 
-                // Station & Grades
-                Section(header: Text("Location & Grade")) {
-                    TextField(isElectric ? "Charging Station (e.g. Supercharger, Home)" : "Gas Station (e.g. Shell, Chevron)", text: $station)
-
-                    let grades = (selectedVehicle?.powertrain ?? .gas).defaultGrades
-                    Picker(selectedVehicle?.powertrain.gradeLabel ?? "Grade", selection: $grade) {
-                        ForEach(grades, id: \.self) { g in
-                            Text(g).tag(g)
+                if editing {
+                    PrimaryButton(text: "Save changes", icon: "checkmark") {
+                        state.saveFillUp {
+                            state.pop()
                         }
                     }
-
-                    HStack {
-                        Text(selectedVehicle?.powertrain.ratingLabel ?? "Octane")
-                        Spacer()
-                        TextField("Optional", text: $rating)
-                            .multilineTextAlignment(.trailing)
-                    }
+                    .padding(.horizontal, ScreenPadding)
+                    .padding(.vertical, 12)
                 }
-
-                // Notes
-                Section(header: Text("Notes")) {
-                    TextField("Additional notes, road trip, driving conditions...", text: $notes, axis: .vertical)
-                        .lineLimit(3...5)
-                }
-            }
-            .navigationTitle(existingFillUp != nil ? "Edit Fill-up" : "Log Fill-up")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saveFillUp()
-                        dismiss()
-                    }
-                    .disabled(Double(gallonsText) ?? 0 <= 0 || Double(priceText) ?? 0 <= 0)
-                }
-            }
-            .onAppear {
-                populateForm()
             }
         }
-    }
-
-    private func populateForm() {
-        if let f = existingFillUp {
-            vehicleId = f.vehicleId
-            if let parsedDate = Self.dateFormatter.date(from: f.date) {
-                date = parsedDate
+        .background(c.bg)
+        .onDisappear {
+            if editing {
+                state.cancelEdit()
             }
-            gallonsText = String(format: "%.2f", f.gallons)
-            priceText = String(format: "%.3f", f.pricePerGallon)
-            totalCostText = String(format: "%.2f", f.cost)
-            tripMilesText = f.tripMiles > 0 ? String(format: "%.1f", f.tripMiles) : ""
-            odometerText = f.odometerMiles.map { String(format: "%.0f", $0) } ?? ""
-            fullTank = f.fullTank
-            skippedPrevious = f.skippedPrevious
-            station = f.station ?? ""
-            grade = f.grade ?? "Regular"
-            rating = f.rating ?? ""
-            notes = f.notes ?? ""
-        } else {
-            vehicleId = state.currentVehicle?.id ?? 1
-            updateDefaultsForVehicle(vehicleId)
         }
-    }
-
-    private func updateDefaultsForVehicle(_ vId: Int64) {
-        guard let v = state.vehicles.first(where: { $0.id == vId }) else { return }
-        grade = v.powertrain.defaultGrades.first ?? "Regular"
-        rating = v.powertrain.defaultRatings.first ?? ""
-    }
-
-    private func recalculateTotal() {
-        guard let gal = Double(gallonsText), let p = Double(priceText) else { return }
-        totalCostText = String(format: "%.2f", gal * p)
-    }
-
-    private func computeTripFromOdometer(_ odoStr: String) {
-        guard let currentOdo = Double(odoStr) else { return }
-        // Find previous odometer reading for this vehicle
-        let prevFillUps = state.fillUps.filter { $0.vehicleId == vehicleId && $0.odometerMiles != nil }
-        if let lastOdo = prevFillUps.compactMap({ $0.odometerMiles }).max(), currentOdo > lastOdo {
-            let diff = currentOdo - lastOdo
-            tripMilesText = String(format: "%.1f", diff)
+        .sheet(isPresented: $showDateSheet) {
+            NavigationStack {
+                VStack {
+                    DatePicker(
+                        "Date",
+                        selection: Binding(
+                            get: { parsedDate },
+                            set: { newDate in
+                                let df = DateFormatter()
+                                df.calendar = Calendar(identifier: .gregorian)
+                                df.locale = Locale(identifier: "en_US_POSIX")
+                                df.dateFormat = "yyyy-MM-dd"
+                                state.form.date = df.string(from: newDate)
+                            }
+                        ),
+                        displayedComponents: [.date]
+                    )
+                    .datePickerStyle(.graphical)
+                    .padding()
+                    Spacer()
+                }
+                .navigationTitle("Pick a date")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showDateSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
-    }
-
-    private func saveFillUp() {
-        let gallons = Double(gallonsText) ?? 0.0
-        let price = Double(priceText) ?? 0.0
-        let trip = Double(tripMilesText) ?? 0.0
-        let odo = Double(odometerText)
-        let dateStr = Self.dateFormatter.string(from: date)
-
-        if let existing = existingFillUp {
-            let updated = FillUp(
-                id: existing.id,
-                vehicleId: vehicleId,
-                date: dateStr,
-                gallons: gallons,
-                pricePerGallon: price,
-                tripMiles: trip,
-                odometerMiles: odo,
-                fullTank: fullTank,
-                skippedPrevious: skippedPrevious,
-                station: station.isEmpty ? nil : station,
-                grade: grade.isEmpty ? nil : grade,
-                notes: notes.isEmpty ? nil : notes,
-                rating: rating.isEmpty ? nil : rating
+        .alert(
+            choiceAlertTitle,
+            isPresented: Binding(
+                get: { addingChoice != nil },
+                set: { if !$0 { addingChoice = nil } }
             )
-            state.updateFillUp(updated)
-        } else {
-            let newFillUp = FillUp(
-                vehicleId: vehicleId,
-                date: dateStr,
-                gallons: gallons,
-                pricePerGallon: price,
-                tripMiles: trip,
-                odometerMiles: odo,
-                fullTank: fullTank,
-                skippedPrevious: skippedPrevious,
-                station: station.isEmpty ? nil : station,
-                grade: grade.isEmpty ? nil : grade,
-                notes: notes.isEmpty ? nil : notes,
-                rating: rating.isEmpty ? nil : rating
-            )
-            state.addFillUp(newFillUp)
+        ) {
+            TextField(choicePlaceholder, text: $newChoiceText)
+            Button("Cancel", role: .cancel) { addingChoice = nil }
+            Button("Add") {
+                if let kind = addingChoice, !newChoiceText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    state.addChoice(power: power, kind: kind, text: newChoiceText, selectInForm: true)
+                }
+                addingChoice = nil
+            }
+        }
+    }
+
+    private var choiceAlertTitle: String {
+        guard let kind = addingChoice else { return "Add choice" }
+        switch kind {
+        case .grade: return "Add \(power.gradeLabel.lowercased())"
+        case .rating: return "Add \(power.ratingLabel.lowercased())"
+        case .station: return "Add \(power.stationLabel.lowercased())"
+        }
+    }
+
+    private var choicePlaceholder: String {
+        guard let kind = addingChoice else { return "" }
+        switch (power, kind) {
+        case (.gas, .grade): return "e.g. E85, Super"
+        case (.gas, .rating): return "e.g. 95, 98 RON"
+        case (.electric, .grade): return "e.g. Supercharger, CCS"
+        case (.electric, .rating): return "e.g. 350 kW, 32 A"
+        case (.gas, .station): return "e.g. Shell, Costco"
+        case (.electric, .station): return "e.g. Home, Supercharger"
         }
     }
 }
