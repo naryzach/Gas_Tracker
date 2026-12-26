@@ -28,6 +28,8 @@ public struct VehicleArtView: View {
             }
         }
         .aspectRatio(240.0 / 130.0, contentMode: .fit)
+        // The name or the type is always written beside it.
+        .accessibilityHidden(true)
     }
 
     private func resolve(_ tone: ArtTone, body: Color, dark: Color) -> Color {

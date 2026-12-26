@@ -153,9 +153,7 @@ public struct Vehicle: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.powertrain = powertrain
     }
 
-    public var isElectric: Boolean {
-        get { powertrain == .electric }
-    }
+    public var isElectric: Bool { powertrain == .electric }
 
     public var description: String {
         let parts = [year.map { "\($0)" }, make, model].compactMap { $0 }.filter { !$0.isEmpty }
@@ -168,9 +166,23 @@ public struct Vehicle: Codable, Identifiable, Equatable, Hashable, Sendable {
         }
         return type.label
     }
-}
 
-public typealias Boolean = Bool
+    /// Only the id and the name are needed. Everything else falls back to its usual value.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        type = c.value(.type) ?? .car
+        color = c.value(.color) ?? VehicleColors.choices[0]
+        make = c.value(.make)
+        model = c.value(.model)
+        year = c.value(.year)
+        tankGallons = c.value(.tankGallons)
+        fuelType = c.value(.fuelType)
+        startOdometerMiles = c.value(.startOdometerMiles)
+        powertrain = c.value(.powertrain) ?? .gas
+    }
+}
 
 public struct FillUp: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var id: Int64
@@ -219,5 +231,22 @@ public struct FillUp: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     public var cost: Double {
         return gallons * pricePerGallon
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        vehicleId = try c.decode(Int64.self, forKey: .vehicleId)
+        date = try c.decode(String.self, forKey: .date)
+        gallons = try c.decode(Double.self, forKey: .gallons)
+        pricePerGallon = try c.decode(Double.self, forKey: .pricePerGallon)
+        tripMiles = c.value(.tripMiles) ?? 0
+        odometerMiles = c.value(.odometerMiles)
+        fullTank = c.value(.fullTank) ?? true
+        skippedPrevious = c.value(.skippedPrevious) ?? false
+        station = c.value(.station)
+        grade = c.value(.grade)
+        notes = c.value(.notes)
+        rating = c.value(.rating)
     }
 }

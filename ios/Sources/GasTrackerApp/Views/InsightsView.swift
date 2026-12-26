@@ -8,75 +8,66 @@ public struct InsightsView: View {
     @Environment(\.gasColors) private var c
 
     @State private var range: InsightRange = .months12
-    @State private var selectedTab: Int = 0 // 0 = All, 1+ = vehicle
+    @State private var selectedId: Int64? = nil // nil = all
 
     public init() {}
 
     private var vehicles: [Vehicle] { state.vehicles }
-    private var fillUps: [FillUp] { state.fillUps }
     private var fmt: GasFormatter { state.formatter }
     private var units: UnitSettings { state.prefs.units }
 
-    private var selectedVehicle: Vehicle? {
-        guard selectedTab > 0, selectedTab - 1 < vehicles.count else { return nil }
-        return vehicles[selectedTab - 1]
+    /// What the page shows at the moment, worked out once each time it is drawn.
+    private struct Shown {
+        let vehicle: Vehicle?
+        let months: [YearMonth]
+        let fillUps: [FillUp]
+        let stats: Stats
+        /// The kinds that are really there. Gas and electric are never mixed in one chart.
+        let kinds: [Powertrain]
+        let spendChange: Double?
+        let electricIds: Set<Int64>
     }
 
-    private var endMonth: YearMonth { YearMonth.now() }
-
-    private var months: [YearMonth] {
-        if let count = range.months {
-            return AnalyticsEngine.lastMonths(count: count, end: endMonth)
-        } else {
-            return AnalyticsEngine.monthsCovering(fillUps: fillUps, end: endMonth, limit: 36)
+    private func shown() -> Shown {
+        let derived = state.derived
+        let vehicle = selectedId.flatMap { derived.vehicleById[$0] }
+        let end = YearMonth.now()
+        let scoped = vehicle.map { v in derived.newest.filter { $0.vehicleId == v.id } } ?? derived.newest
+        let months = range.months.map { AnalyticsEngine.lastMonths(count: $0, end: end) }
+            ?? AnalyticsEngine.monthsCovering(fillUps: scoped, end: end)
+        let inRange = AnalyticsEngine.inRange(fillUps: scoped, months: months)
+        let stats = Stats.compute(for: inRange)
+        let change = range.months.flatMap { count -> Double? in
+            let before = AnalyticsEngine.lastMonths(count: count, end: end.minusMonths(count))
+            let spend = AnalyticsEngine.inRange(fillUps: scoped, months: before).reduce(0.0) { $0 + $1.cost }
+            return AnalyticsEngine.percentChange(current: stats.totalSpend, previous: spend)
         }
+        return Shown(
+            vehicle: vehicle,
+            months: months,
+            fillUps: inRange,
+            stats: stats,
+            kinds: Powertrain.allCases.filter { kind in
+                inRange.contains { derived.electricIds.contains($0.vehicleId) == (kind == .electric) }
+            },
+            spendChange: change,
+            electricIds: derived.electricIds
+        )
     }
 
-    private var scopedFillUps: [FillUp] {
-        if let v = selectedVehicle {
-            return fillUps.filter { $0.vehicleId == v.id }
-        }
-        return fillUps
-    }
-
-    private var inRange: [FillUp] {
-        AnalyticsEngine.inRange(fillUps: scopedFillUps, months: months)
-    }
-
-    private var stats: Stats {
-        Stats.compute(for: inRange)
-    }
-
-    private var electricIds: Set<Int64> {
-        Set(vehicles.filter(\.isElectric).map(\.id))
-    }
-
-    /// Powertrain kinds actually present in the current view; keeps gas and EV strictly separate!
-    private var presentKinds: [Powertrain] {
-        Powertrain.allCases.filter { p in
-            inRange.contains { electricIds.contains($0.vehicleId) == (p == .electric) }
-        }
-    }
-
-    private var spendChange: Double? {
-        guard let n = range.months else { return nil }
-        let priorMonths = AnalyticsEngine.lastMonths(count: n, end: endMonth.minusMonths(n))
-        let priorSpend = AnalyticsEngine.inRange(fillUps: scopedFillUps, months: priorMonths).reduce(0.0) { $0 + $1.cost }
-        return AnalyticsEngine.percentChange(current: stats.totalSpend, previous: priorSpend)
-    }
-
-    private var headerSubtitle: String? {
-        guard !fillUps.isEmpty, let first = months.first, let last = months.last else { return nil }
-        func lbl(_ m: YearMonth) -> String { "\(m.monthName(style: .short)) \(m.year)" }
-        return first == last ? lbl(first) : "\(lbl(first)) to \(lbl(last))"
+    private func headerSubtitle(_ months: [YearMonth]) -> String? {
+        guard !state.fillUps.isEmpty, let first = months.first, let last = months.last else { return nil }
+        func label(_ m: YearMonth) -> String { "\(m.monthName(style: .short)) \(m.year)" }
+        return first == last ? label(first) : "\(label(first)) to \(label(last))"
     }
 
     public var body: some View {
+        let shown = self.shown()
         VStack(spacing: 0) {
             ScreenHeader(
                 "Insights",
                 subtitle: {
-                    if let sub = headerSubtitle {
+                    if let sub = headerSubtitle(shown.months) {
                         Text(sub)
                             .font(GasType.bodyStrongFont)
                             .foregroundColor(c.ink)
@@ -100,10 +91,10 @@ public struct InsightsView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text(range.rawValue)
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.gas(13, .bold))
                                     .foregroundColor(c.ink)
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.gas(11, .bold))
                                     .foregroundColor(c.ink)
                             }
                             .padding(.horizontal, 12)
@@ -111,12 +102,14 @@ public struct InsightsView: View {
                             .background(c.card)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
+                        .accessibilityLabel("Period")
+                        .accessibilityValue(range.label)
                         SettingsButton { state.push(.settings) }
                     }
                 }
             )
 
-            if fillUps.isEmpty {
+            if state.fillUps.isEmpty {
                 Spacer()
                 EmptyStateView(
                     title: "No fill-ups yet",
@@ -124,32 +117,31 @@ public struct InsightsView: View {
                 )
                 Spacer()
             } else {
-                TextTabs(
-                    labels: ["All"] + vehicles.map(\.name),
-                    selected: min(selectedTab, vehicles.count),
-                    onSelect: { selectedTab = $0 }
+                VehicleFilterTabs(
+                    vehicles: vehicles,
+                    selectedId: Binding(get: { shown.vehicle?.id }, set: { selectedId = $0 })
                 )
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        heroSection
+                        heroSection(shown)
 
-                        if inRange.isEmpty {
-                            Text("No fill-ups in this period. Try a longer range.")
+                        if shown.fillUps.isEmpty {
+                            Text(range == .all ? "No fill-ups yet." : "No fill-ups in this period. Try a longer range.")
                                 .font(GasType.bodyFont)
                                 .foregroundColor(c.sub)
                         } else {
                             // Price charts — strictly separated by powertrain (gas vs EV)
-                            ForEach(presentKinds, id: \.self) { kind in
-                                priceChartSection(for: kind)
+                            ForEach(shown.kinds, id: \.self) { kind in
+                                priceChartSection(for: kind, shown)
                             }
 
                             // Stacked monthly spend chart
-                            spendByMonthSection
+                            spendByMonthSection(shown)
 
                             // Efficiency over time (single vehicle only — never mixes gas & EV!)
-                            if let v = selectedVehicle {
-                                efficiencySection(for: v)
+                            if let v = shown.vehicle {
+                                efficiencySection(for: v, shown)
                             }
                         }
 
@@ -163,12 +155,13 @@ public struct InsightsView: View {
         .background(c.bg)
     }
 
-    private var heroSection: some View {
-        let power = selectedVehicle?.powertrain ?? .gas
+    private func heroSection(_ shown: Shown) -> some View {
+        let stats = shown.stats
+        let power = shown.vehicle?.powertrain ?? .gas
         let statItems: [(String, String)]
-        if selectedVehicle == nil {
+        if shown.vehicle == nil {
             let third: (String, String)
-            if presentKinds.count == 1, let single = presentKinds.first {
+            if shown.kinds.count == 1, let single = shown.kinds.first {
                 let priceStr = stats.averagePricePerGallon.map { fmt.unitPrice($0, powertrain: single) } ?? GasFormatter.dash
                 third = (priceStr, "avg per \(fmt.energyUnit(single))")
             } else {
@@ -187,9 +180,11 @@ public struct InsightsView: View {
             ]
         }
 
-        let badgeText: String? = spendChange.map { ch in
-            let sign = ch < 0 ? "−" : (ch > 0 ? "+" : "")
-            return "\(sign)\(String(format: "%.1f", abs(ch)))% vs prior"
+        let badgeText: String? = shown.spendChange.map { change in
+            let sign = change < 0 ? "−" : (change > 0 ? "+" : "")
+            // After a month with hardly any fill-ups the number means nothing.
+            let amount = abs(change) >= 1000 ? "999" : abs(change).formatted(.number.precision(.fractionLength(abs(change) < 100 ? 1 : 0)))
+            return "\(abs(change) >= 1000 ? ">" : sign)\(amount)% vs prior"
         }
 
         return HeroBlock(
@@ -200,8 +195,9 @@ public struct InsightsView: View {
         )
     }
 
-    private func priceChartSection(for kind: Powertrain) -> some View {
-        let ofKind = inRange.filter { electricIds.contains($0.vehicleId) == (kind == .electric) }
+    private func priceChartSection(for kind: Powertrain, _ shown: Shown) -> some View {
+        let months = shown.months
+        let ofKind = shown.fillUps.filter { shown.electricIds.contains($0.vehicleId) == (kind == .electric) }
         let monthlyPrices = AnalyticsEngine.monthlyAveragePrice(fillUps: ofKind, months: months)
         let values = monthlyPrices.map { p in p.map { fmt.unitPriceValue($0, powertrain: kind) } }
         let known = values.enumerated().compactMap { i, v in v.map { (i, $0) } }
@@ -212,7 +208,7 @@ public struct InsightsView: View {
             guard known.count >= 2, let first = known.first, let last = known.last else { return nil }
             guard let ch = AnalyticsEngine.percentChange(current: last.1, previous: first.1), abs(ch) >= 1 else { return nil }
             let arrow = ch > 0 ? "▲ " : "▼ "
-            return "\(arrow)\(Int(abs(ch).rounded()))% since \(months[first.0].monthName(style: .short))"
+            return "\(arrow)\(abs(ch).wholeNumber)% since \(months[first.0].monthName(style: .short))"
         }()
         let badgeWarn = (known.last?.1 ?? 0) > (known.first?.1 ?? 0)
 
@@ -231,7 +227,7 @@ public struct InsightsView: View {
                 }
                 GasLineChart(
                     points: pts,
-                    yLabel: { fmt.axisAmount($0, decimals: decimals) },
+                    yLabel: { fmt.axisLabel($0, decimals: decimals) },
                     lastLabel: known.last.map { fmt.axisAmount($0.1, decimals: decimals) },
                     tips: tips
                 )
@@ -244,9 +240,10 @@ public struct InsightsView: View {
         }
     }
 
-    private var spendByMonthSection: some View {
-        let spendMap = AnalyticsEngine.monthlySpendByVehicle(fillUps: inRange, months: months)
-        let seriesVehicles = (selectedVehicle.map { [$0] } ?? vehicles).filter { spendMap[$0.id] != nil }
+    private func spendByMonthSection(_ shown: Shown) -> some View {
+        let months = shown.months
+        let spendMap = AnalyticsEngine.monthlySpendByVehicle(fillUps: shown.fillUps, months: months)
+        let seriesVehicles = (shown.vehicle.map { [$0] } ?? vehicles).filter { spendMap[$0.id] != nil }
         let barSeries = seriesVehicles.map { v in
             ChartBarSeries(color: Color(argb: v.color), values: spendMap[v.id] ?? [])
         }
@@ -263,13 +260,13 @@ public struct InsightsView: View {
             return ChartTip(title: "\(m.monthName(style: .full)) \(m.year)", value: fmt.money(total), lines: lines)
         }
 
-        let legend = selectedVehicle == nil ? seriesVehicles : []
+        let legend = shown.vehicle == nil ? seriesVehicles : []
 
         return chartSection(title: "Spend by month", legend: legend) {
             GasStackedBarChart(
                 series: barSeries,
                 count: months.count,
-                yLabel: { fmt.axisAmount($0) },
+                yLabel: { fmt.axisLabel($0) },
                 tips: tips
             )
             MonthLabelsRow(months: months)
@@ -277,8 +274,9 @@ public struct InsightsView: View {
     }
 
     @ViewBuilder
-    private func efficiencySection(for vehicle: Vehicle) -> some View {
-        let intervals = Efficiency.intervals(for: inRange)
+    private func efficiencySection(for vehicle: Vehicle, _ shown: Shown) -> some View {
+        let months = shown.months
+        let intervals = Efficiency.intervals(for: shown.fillUps)
         if intervals.count >= 2, let firstM = months.first, let lastM = months.last,
            let startDay = AnalyticsEngine.epochDay(firstM.firstDateString),
            let endDay = AnalyticsEngine.epochDay(lastM.lastDateString) {
@@ -294,15 +292,11 @@ public struct InsightsView: View {
                     y: fmt.efficiencyOf(canonical: iv.mpg, powertrain: power)
                 )
             }
-            let df: DateFormatter = {
-                let f = DateFormatter()
-                f.dateFormat = "MMM d, yyyy"
-                f.timeZone = TimeZone(secondsFromGMT: 0)
-                return f
-            }()
             let tips: [ChartTip?] = dated.map { _, iv in
-                let dateTitle = AnalyticsEngine.parseDate(iv.date).map { df.string(from: $0) } ?? iv.date
-                return ChartTip(title: dateTitle, value: fmt.efficiencyFull(canonical: iv.mpg, powertrain: power))
+                ChartTip(
+                    title: CalendarDay.shortText(iv.date, withYear: true),
+                    value: fmt.efficiencyFull(canonical: iv.mpg, powertrain: power)
+                )
             }
 
             chartSection(title: "Efficiency · \(fmt.efficiencyLabel(power))") {
@@ -310,7 +304,7 @@ public struct InsightsView: View {
                     points: points,
                     yLabel: { fmt.efficiencyValue($0) },
                     lastLabel: points.last?.y.map { fmt.efficiencyValue($0) },
-                    referenceLine: fmt.efficiencyOf(canonical: stats.averageMpg, powertrain: power),
+                    referenceLine: fmt.efficiencyOf(canonical: shown.stats.averageMpg, powertrain: power),
                     tips: tips
                 )
                 MonthLabelsRow(months: months)
@@ -332,23 +326,20 @@ public struct InsightsView: View {
                 if let badge = badge {
                     GasPill(badge, warn: badgeWarn)
                 }
-                if !legend.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(legend) { v in
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(Color(argb: v.color))
-                                        .frame(width: 9, height: 9)
-                                    Text(v.name)
-                                        .font(GasType.tinyFont)
-                                        .foregroundColor(c.sub)
-                                        .lineLimit(1)
-                                }
-                            }
+            }
+            if legend.count > 1 {
+                GasFlowLayout(spacing: 10) {
+                    ForEach(legend) { v in
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color(argb: v.color))
+                                .frame(width: 9, height: 9)
+                            Text(v.name)
+                                .font(GasType.tinyFont)
+                                .foregroundColor(c.sub)
+                                .lineLimit(1)
                         }
                     }
-                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
             content()

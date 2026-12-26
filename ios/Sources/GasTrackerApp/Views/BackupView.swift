@@ -10,12 +10,21 @@ public struct BackupView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.gasColors) private var c
 
-    @State private var showFolderPicker = false
-    @State private var showRestoreFilePicker = false
+    /// Only one importer works on a page, so it is told what it is open for.
+    private enum Pick { case folder, backup }
+
+    @State private var pick: Pick = .folder
+    @State private var showPicker = false
     @State private var confirmRemoveFolder = false
     @State private var confirmRemoveServer = false
+    @State private var confirmUndo = false
 
     public init() {}
+
+    private func chooseFolder() {
+        pick = .folder
+        showPicker = true
+    }
 
     public var body: some View {
         let config = state.backupConfig
@@ -49,8 +58,8 @@ public struct BackupView: View {
                             enabled: config.folder?.enabled == true,
                             changeLabel: "Choose another folder",
                             onToggle: { state.setFolderBackupEnabled($0) },
-                            onSetUp: { showFolderPicker = true },
-                            onChange: { showFolderPicker = true },
+                            onSetUp: chooseFolder,
+                            onChange: chooseFolder,
                             onRemove: { confirmRemoveFolder = true }
                         )
 
@@ -118,17 +127,18 @@ public struct BackupView: View {
                         state.startRestoreFromDestinations()
                     }
                     restoreActionRow(icon: "doc.badge.arrow.up", title: "Restore from a file") {
-                        showRestoreFilePicker = true
+                        pick = .backup
+                        showPicker = true
                     }
                     if state.canUndoRestore {
                         restoreActionRow(icon: "arrow.uturn.backward", title: "Undo the last restore") {
-                            state.undoLastRestore()
+                            confirmUndo = true
                         }
                     }
 
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 15))
+                            .font(.gas(15, .regular))
                             .foregroundColor(c.sub)
                             .padding(.top, 2)
                         Text("Backups are plain JSON files that anyone who can open that folder can read. Your server password is kept in Apple Keychain and is never included in a backup.")
@@ -143,22 +153,21 @@ public struct BackupView: View {
         }
         .background(c.bg)
         .fileImporter(
-            isPresented: $showFolderPicker,
-            allowedContentTypes: [.folder],
+            isPresented: $showPicker,
+            allowedContentTypes: pick == .folder ? [.folder] : [.json, .plainText, .data],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                state.chooseBackupFolder(url: url)
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            switch pick {
+            case .folder: state.chooseBackupFolder(url: url)
+            case .backup: state.pickRestoreFile(url: url)
             }
         }
-        .fileImporter(
-            isPresented: $showRestoreFilePicker,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                state.pickRestoreFile(url: url)
-            }
+        .alert("Undo the last restore?", isPresented: $confirmUndo) {
+            Button("Cancel", role: .cancel) {}
+            Button("Undo", role: .destructive) { state.undoLastRestore() }
+        } message: {
+            Text("Everything becomes what it was before the restore. What you have added since then is lost.")
         }
         .alert("Stop backing up to this folder?", isPresented: $confirmRemoveFolder) {
             Button("Cancel", role: .cancel) {}
@@ -175,7 +184,7 @@ public struct BackupView: View {
         .sheet(
             isPresented: Binding(
                 get: { state.restoreState != nil },
-                set: { if !$0 { state.restoreState = nil } }
+                set: { if !$0 { state.closeRestore() } }
             )
         ) {
             RestoreSheetView()
@@ -224,7 +233,7 @@ public struct BackupView: View {
 
                 if let err = status.lastError {
                     Text(err)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.gas(12, .semibold))
                         .foregroundColor(c.warn)
                 }
             }
@@ -313,7 +322,7 @@ public struct BackupView: View {
                     }
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.gas(13, .semibold))
                         .foregroundColor(c.sub)
                 }
                 .padding(14)
@@ -330,7 +339,7 @@ public struct BackupView: View {
                 .fill(c.soft)
                 .frame(width: 42, height: 42)
             Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.gas(18, .semibold))
                 .foregroundColor(c.accText)
         }
     }
@@ -340,15 +349,15 @@ public struct BackupView: View {
             Button(action: action) {
                 HStack(spacing: 14) {
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.gas(17, .semibold))
                         .foregroundColor(c.ink)
                         .frame(width: 22)
                     Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.gas(14, .semibold))
                         .foregroundColor(c.ink)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.gas(13, .semibold))
                         .foregroundColor(c.sub)
                 }
                 .padding(.horizontal, ScreenPadding + 4)
@@ -368,13 +377,23 @@ public struct BackupServerView: View {
     @Environment(\.gasColors) private var c
 
     @State private var confirmRemove = false
+    @State private var confirmClose = false
+    @State private var opened: WebDavFormState? = nil
 
     public init() {}
 
     private var urlError: String? {
-        let trimmed = state.webDavForm.url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return trimmed.lowercased().hasPrefix("https://") ? nil : "Must start with https://"
+        let typed = state.webDavForm.url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return typed.contains("://") && !typed.hasPrefix("https://") ? "Must start with https://" : nil
+    }
+
+    private func field(_ key: WritableKeyPath<WebDavFormState, String>) -> Binding<String> {
+        Binding(get: { state.webDavForm[keyPath: key] }, set: { new in state.changeWebDavForm { $0[keyPath: key] = new } })
+    }
+
+    private func close() {
+        state.stopWebDavTest()
+        state.pop(.backupServer)
     }
 
     private var isReady: Bool {
@@ -386,7 +405,9 @@ public struct BackupServerView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            SettingsHeader("NAS or home server") { state.pop() }
+            SettingsHeader("NAS or home server") {
+                if let opened, opened != state.webDavForm { confirmClose = true } else { close() }
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -395,10 +416,7 @@ public struct BackupServerView: View {
                         .foregroundColor(c.sub)
 
                     GasTextField(
-                        value: Binding(
-                            get: { state.webDavForm.url },
-                            set: { state.webDavForm.url = $0; state.webDavTest = .idle }
-                        ),
+                        value: field(\.url),
                         label: "Folder address",
                         placeholder: "https://nas.local:5006/GasTracker",
                         keyboardType: .URL,
@@ -407,19 +425,13 @@ public struct BackupServerView: View {
                     )
 
                     GasTextField(
-                        value: Binding(
-                            get: { state.webDavForm.username },
-                            set: { state.webDavForm.username = $0; state.webDavTest = .idle }
-                        ),
+                        value: field(\.username),
                         label: "Username",
                         plain: true
                     )
 
                     GasTextField(
-                        value: Binding(
-                            get: { state.webDavForm.password },
-                            set: { state.webDavForm.password = $0; state.webDavTest = .idle }
-                        ),
+                        value: field(\.password),
                         label: "Password",
                         placeholder: state.webDavForm.hasSavedPassword ? "Saved in Keychain. Leave blank to keep it." : "",
                         secret: true
@@ -427,7 +439,7 @@ public struct BackupServerView: View {
 
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 15))
+                            .font(.gas(15, .regular))
                             .foregroundColor(c.sub)
                             .padding(.top, 2)
                         Text("Only secure (https) addresses are accepted, so your password is never sent in the open. If the folder doesn't exist yet it will be created.")
@@ -482,9 +494,7 @@ public struct BackupServerView: View {
                     }
 
                     PrimaryButton(text: "Save server", icon: "checkmark", enabled: isReady) {
-                        state.saveWebDavServer {
-                            state.pop()
-                        }
+                        state.saveWebDavServer(onSaved: close)
                     }
 
                     if state.webDavForm.exists {
@@ -501,12 +511,18 @@ public struct BackupServerView: View {
         }
         .background(c.bg)
         .onAppear {
+            guard opened == nil else { return }
             state.loadWebDavForm()
+            opened = state.webDavForm
+        }
+        .confirmationDialog("Leave without saving?", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive, action: close)
+            Button("Keep editing", role: .cancel) {}
         }
         .alert("Remove this server?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
-                state.removeWebDavServer { state.pop() }
+                state.removeWebDavServer(onDone: close)
             }
         } message: {
             Text("Backups already on the server stay there, and the saved password is deleted from Keychain.")
@@ -517,7 +533,8 @@ public struct BackupServerView: View {
                     if case .askTrust = state.webDavTest { return true }
                     return false
                 },
-                set: { if !$0 { state.webDavTest = .idle } }
+                // Trusting it closes the sheet too, and the next test is running then.
+                set: { if !$0, case .askTrust = state.webDavTest { state.stopWebDavTest() } }
             )
         ) {
             if case .askTrust(let cert, let changed) = state.webDavTest {
@@ -525,7 +542,7 @@ public struct BackupServerView: View {
                     certificate: cert,
                     changed: changed,
                     onTrust: { state.trustInspectedCertificate(cert) },
-                    onCancel: { state.webDavTest = .idle }
+                    onCancel: { state.stopWebDavTest() }
                 )
                 .environment(\.gasColors, c)
             }
@@ -631,7 +648,7 @@ private struct RestoreSheetView: View {
                             .font(GasType.bodyFont)
                             .foregroundColor(c.warn)
                         GhostButton(text: "Close", fullWidth: true) {
-                            state.restoreState = nil
+                            state.closeRestore()
                         }
 
                     case .choose(let candidates, let problems):
@@ -676,7 +693,7 @@ private struct RestoreSheetView: View {
                         Text(source)
                             .font(GasType.bodyStrongFont)
                             .foregroundColor(c.ink)
-                        Text("It holds \(data.fillUps.count) fill-ups and \(data.vehicles.count) vehicles.")
+                        Text("It holds \(AppState.count(data.fillUps.count, "fill-up")) and \(AppState.count(data.vehicles.count, "vehicle")).")
                             .font(GasType.bodyFont)
                             .foregroundColor(c.ink)
 
@@ -696,8 +713,8 @@ private struct RestoreSheetView: View {
 
                         Text(
                             mode == .replace
-                            ? "This device has \(state.fillUps.count) fill-ups and \(state.vehicles.count) vehicles now. They will be replaced. A copy is kept so you can undo from the Backup screen."
-                            : "New vehicles and non-duplicate fill-ups from this backup will be merged with your existing \(state.fillUps.count) fill-ups."
+                            ? "This device has \(AppState.count(state.fillUps.count, "fill-up")) and \(AppState.count(state.vehicles.count, "vehicle")) now. They will be replaced. A copy is kept so you can undo from the Backup screen."
+                            : "New vehicles and non-duplicate fill-ups from this backup will be merged with the \(AppState.count(state.fillUps.count, "fill-up")) you have."
                         )
                         .font(GasType.bodyFont)
                         .foregroundColor(c.sub)
@@ -721,7 +738,7 @@ private struct RestoreSheetView: View {
                             )
                         }
 
-                        PrimaryButton(text: mode == .replace ? "Restore & Replace" : "Merge Backup", icon: "checkmark") {
+                        PrimaryButton(text: mode == .replace ? "Restore and replace" : "Merge the backup", icon: "checkmark") {
                             state.confirmRestore()
                         }
                         .padding(.top, 6)
@@ -737,7 +754,7 @@ private struct RestoreSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { state.restoreState = nil }
+                    Button("Close") { state.closeRestore() }
                 }
             }
         }

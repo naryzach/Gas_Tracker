@@ -21,10 +21,7 @@ public struct YearMonth: Hashable, Comparable, Codable, Sendable, Identifiable {
     }
 
     public static func from(dateString: String) -> YearMonth? {
-        guard let normalized = InputRules.normalizeDate(dateString) else { return nil }
-        let parts = normalized.split(separator: "-")
-        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]) else { return nil }
-        return YearMonth(year: y, month: m)
+        InputRules.dateParts(dateString).map { YearMonth(year: $0.year, month: $0.month) }
     }
 
     public static func parse(_ ym: String) -> YearMonth? {
@@ -57,22 +54,47 @@ public struct YearMonth: Hashable, Comparable, Codable, Sendable, Identifiable {
     }
 
     public func monthName(style: MonthNameStyle, locale: Locale = .current) -> String {
-        let fmt = DateFormatter()
-        fmt.locale = locale
+        let names = DateNames.of(locale)
         let idx = max(0, min(11, month - 1))
         switch style {
-        case .full:
-            return fmt.standaloneMonthSymbols?[idx] ?? fmt.monthSymbols[idx]
-        case .short:
-            return fmt.shortStandaloneMonthSymbols?[idx] ?? fmt.shortMonthSymbols[idx]
-        case .narrow:
-            return fmt.veryShortStandaloneMonthSymbols?[idx] ?? fmt.veryShortMonthSymbols[idx]
+        case .full: return names.months[idx]
+        case .short: return names.shortMonths[idx]
+        case .narrow: return names.narrowMonths[idx]
         }
     }
 
     public static func < (lhs: YearMonth, rhs: YearMonth) -> Bool {
         if lhs.year != rhs.year { return lhs.year < rhs.year }
         return lhs.month < rhs.month
+    }
+}
+
+/// The names of months and weekdays in one language. Reading them from a new `DateFormatter` each time is slow.
+struct DateNames: Sendable {
+    let months: [String]
+    let shortMonths: [String]
+    let narrowMonths: [String]
+    /// Sunday is the first one.
+    let weekdays: [String]
+
+    private static let lock = NSLock()
+    private static var known: [String: DateNames] = [:]
+
+    static func of(_ locale: Locale) -> DateNames {
+        lock.lock()
+        defer { lock.unlock() }
+        if let names = known[locale.identifier] { return names }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        let names = DateNames(
+            months: formatter.standaloneMonthSymbols ?? formatter.monthSymbols,
+            shortMonths: formatter.shortStandaloneMonthSymbols ?? formatter.shortMonthSymbols,
+            narrowMonths: formatter.veryShortStandaloneMonthSymbols ?? formatter.veryShortMonthSymbols,
+            weekdays: formatter.standaloneWeekdaySymbols ?? formatter.weekdaySymbols
+        )
+        known[locale.identifier] = names
+        return names
     }
 }
 
@@ -169,30 +191,25 @@ public struct VehicleComparison: Identifiable, Sendable {
 }
 
 public enum AnalyticsEngine {
-    private static let gregorianUtc: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
-        return cal
-    }()
-
     /// Parses `yyyy-MM-dd` into a UTC Date at midnight, or nil if invalid.
     public static func parseDate(_ date: String) -> Date? {
-        guard let normalized = InputRules.normalizeDate(date) else { return nil }
-        let parts = normalized.split(separator: "-")
-        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else { return nil }
-        var comps = DateComponents()
-        comps.calendar = gregorianUtc
-        comps.timeZone = TimeZone(secondsFromGMT: 0)
-        comps.year = y
-        comps.month = m
-        comps.day = d
-        return comps.date
+        epochDay(date).map { Date(timeIntervalSince1970: Double($0) * 86_400) }
     }
 
+    /// Days since 1970-01-01. Plain arithmetic, because the charts and lists ask for thousands of them.
     public static func epochDay(_ dateString: String) -> Int? {
-        guard let d = parseDate(dateString) else { return nil }
-        return Int(floor(d.timeIntervalSince1970 / 86_400.0))
+        guard let parts = InputRules.dateParts(dateString) else { return nil }
+        // The year starts in March here, so that the leap day is its last one.
+        let year = parts.month <= 2 ? parts.year - 1 : parts.year
+        let era = (year >= 0 ? year : year - 399) / 400
+        let yearOfEra = year - era * 400
+        let dayOfYear = (153 * (parts.month + (parts.month > 2 ? -3 : 9)) + 2) / 5 + parts.day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        return era * 146_097 + dayOfEra - 719_468
     }
+
+    /// 0 is a Sunday.
+    static func weekday(epochDay: Int) -> Int { ((epochDay + 4) % 7 + 7) % 7 }
 
     /// The `count` calendar months ending at `end`, oldest first.
     public static func lastMonths(count: Int, end: YearMonth = .now()) -> [YearMonth] {
@@ -201,7 +218,7 @@ public enum AnalyticsEngine {
     }
 
     /// Months spanned by the data, oldest first, capped to the most recent `limit`.
-    public static func monthsCovering(fillUps: [FillUp], end: YearMonth = .now(), limit: Int = 24) -> [YearMonth] {
+    public static func monthsCovering(fillUps: [FillUp], end: YearMonth = .now(), limit: Int = 240) -> [YearMonth] {
         guard let first = fillUps.compactMap({ YearMonth.from(dateString: $0.date) }).min() else {
             return [end]
         }
@@ -229,20 +246,22 @@ public enum AnalyticsEngine {
         var out: [Int64: [Double]] = [:]
         for f in fillUps {
             guard let ym = YearMonth.from(dateString: f.date), let idx = indexByMonth[ym] else { continue }
-            var arr = out[f.vehicleId] ?? Array(repeating: 0.0, count: months.count)
-            arr[idx] += f.cost
-            out[f.vehicleId] = arr
+            out[f.vehicleId, default: Array(repeating: 0.0, count: months.count)][idx] += f.cost
         }
         return out
     }
 
     /// Weighted average price per gallon (or per kWh) in each month; nil when nothing was bought.
     public static func monthlyAveragePrice(fillUps: [FillUp], months: [YearMonth]) -> [Double?] {
-        months.map { ym in
-            let ofMonth = fillUps.filter { YearMonth.from(dateString: $0.date) == ym }
-            let gallons = ofMonth.reduce(0.0) { $0 + $1.gallons }
-            guard gallons > 0 else { return nil }
-            return ofMonth.reduce(0.0) { $0 + $1.cost } / gallons
+        var sums: [YearMonth: (cost: Double, gallons: Double)] = [:]
+        for f in fillUps {
+            guard let month = YearMonth.from(dateString: f.date) else { continue }
+            let before = sums[month] ?? (0, 0)
+            sums[month] = (before.cost + f.cost, before.gallons + f.gallons)
+        }
+        return months.map { month in
+            guard let sum = sums[month], sum.gallons > 0 else { return nil }
+            return sum.cost / sum.gallons
         }
     }
 
@@ -280,8 +299,9 @@ public enum AnalyticsEngine {
 
     public static func comparisons(vehicles: [Vehicle], fillUps: [FillUp], end: YearMonth = .now()) -> [VehicleComparison] {
         let yearMonths = lastMonths(count: 12, end: end)
+        let byVehicle = Dictionary(grouping: fillUps, by: \.vehicleId)
         return vehicles.map { v in
-            let vFillUps = fillUps.filter { $0.vehicleId == v.id }
+            let vFillUps = byVehicle[v.id] ?? []
             let stats = Stats.compute(for: vFillUps)
             let yearStats = Stats.compute(for: inRange(fillUps: vFillUps, months: yearMonths))
             return VehicleComparison(vehicle: v, stats: stats, yearStats: yearStats)
@@ -306,14 +326,76 @@ public struct OutlierHint: Equatable, Sendable {
 
 /// Detects fill-ups that look anomalous for their vehicle (exact port of Android `Outliers`).
 public enum Outliers {
-    private static func median(_ values: [Double]) -> Double? {
-        guard !values.isEmpty else { return nil }
-        let s = values.sorted()
-        if s.count % 2 == 1 {
-            return s[s.count / 2]
-        } else {
-            return (s[s.count / 2 - 1] + s[s.count / 2]) / 2.0
+    /// Sorted values that can tell their median also with one of them left out, without sorting again.
+    private struct SortedValues {
+        let values: [Double]
+
+        init(_ values: [Double]) { self.values = values.sorted() }
+
+        func median(without value: Double? = nil) -> Double? {
+            var skipped = Int.max
+            if let value {
+                var low = 0
+                var high = values.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if values[middle] < value { low = middle + 1 } else { high = middle }
+                }
+                skipped = low
+            }
+            let count = values.count - (value == nil ? 0 : 1)
+            guard count > 0 else { return nil }
+            func at(_ index: Int) -> Double { values[index < skipped ? index : index + 1] }
+            return count % 2 == 1 ? at(count / 2) : (at(count / 2 - 1) + at(count / 2)) / 2
         }
+    }
+
+    /// What is usual for one vehicle.
+    private struct Profile {
+        let count: Int
+        let gallons: SortedValues
+        let mpg: SortedValues
+
+        init(_ fillUps: [FillUp], mpgById: [Int64: Double]) {
+            count = fillUps.count
+            gallons = SortedValues(fillUps.map(\.gallons))
+            mpg = SortedValues(fillUps.compactMap { mpgById[$0.id] })
+        }
+    }
+
+    private static func profiles(_ all: [FillUp], mpgById: [Int64: Double]) -> [(vehicleId: Int64, profile: Profile)] {
+        Dictionary(grouping: all, by: \.vehicleId)
+            .map { (vehicleId: $0.key, profile: Profile($0.value, mpgById: mpgById)) }
+            .sorted { $0.vehicleId < $1.vehicleId }
+    }
+
+    /// - Parameter isIncluded: whether the profile of its own vehicle has this fill-up in it, so that it is left out.
+    private static func hint(
+        for fillUp: FillUp,
+        mpg mine: Double,
+        profiles: [(vehicleId: Int64, profile: Profile)],
+        isIncluded: Bool,
+        minHistory: Int
+    ) -> OutlierHint? {
+        guard let own = profiles.first(where: { $0.vehicleId == fillUp.vehicleId })?.profile,
+              own.count - (isIncluded ? 1 : 0) >= minHistory,
+              let typicalGallons = own.gallons.median(without: isIncluded ? fillUp.gallons : nil),
+              let typicalMpg = own.mpg.median(without: isIncluded ? mine : nil)
+        else { return nil }
+
+        let smallFill = fillUp.gallons < typicalGallons * 0.5
+        let oddEfficiency = typicalMpg > 0 && abs(mine / typicalMpg - 1.0) > 0.30
+        guard smallFill && oddEfficiency else { return nil }
+
+        // Find another vehicle whose fill-ups look like this one.
+        var best: (vehicleId: Int64, delta: Double)?
+        for (vehicleId, other) in profiles where vehicleId != fillUp.vehicleId && other.count >= minHistory {
+            guard let g = other.gallons.median(), let m = other.mpg.median(), m > 0 else { continue }
+            let gallonsClose = fillUp.gallons >= g * 0.5 && fillUp.gallons <= g * 2.0
+            let delta = abs(mine / m - 1.0)
+            if gallonsClose, delta <= 0.20, delta < (best?.delta ?? .infinity) { best = (vehicleId, delta) }
+        }
+        return OutlierHint(fillUpId: fillUp.id, typicalGallons: typicalGallons, typicalMpg: typicalMpg, suggestedVehicleId: best?.vehicleId)
     }
 
     /// Flags a fill-up that is much smaller than the vehicle's usual one (< 50% median) AND whose efficiency
@@ -326,43 +408,8 @@ public enum Outliers {
     ) -> OutlierHint? {
         let map = mpgById ?? Efficiency.mpgByFillUp(all)
         guard let mine = map[fillUp.id] else { return nil }
-        let others = all.filter { $0.vehicleId == fillUp.vehicleId && $0.id != fillUp.id }
-        guard others.count >= minHistory else { return nil }
-        guard let typicalGallons = median(others.map(\.gallons)),
-              let typicalMpg = median(others.compactMap { map[$0.id] })
-        else {
-            return nil
-        }
-
-        let smallFill = fillUp.gallons < typicalGallons * 0.5
-        let oddEfficiency = typicalMpg > 0 && abs(mine / typicalMpg - 1.0) > 0.30
-        guard smallFill && oddEfficiency else { return nil }
-
-        // Find another vehicle whose fill-ups look like this one.
-        let otherByVehicle = Dictionary(grouping: all.filter { $0.vehicleId != fillUp.vehicleId }, by: \.vehicleId)
-        var bestSuggestion: (vid: Int64, delta: Double)? = nil
-        for (vid, entries) in otherByVehicle {
-            guard entries.count >= minHistory else { continue }
-            guard let g = median(entries.map(\.gallons)),
-                  let m = median(entries.compactMap { map[$0.id] }),
-                  m > 0
-            else { continue }
-            let gallonsClose = fillUp.gallons >= g * 0.5 && fillUp.gallons <= g * 2.0
-            let delta = abs(mine / m - 1.0)
-            let mpgClose = delta <= 0.20
-            if gallonsClose && mpgClose {
-                if bestSuggestion == nil || delta < bestSuggestion!.delta {
-                    bestSuggestion = (vid, delta)
-                }
-            }
-        }
-
-        return OutlierHint(
-            fillUpId: fillUp.id,
-            typicalGallons: typicalGallons,
-            typicalMpg: typicalMpg,
-            suggestedVehicleId: bestSuggestion?.vid
-        )
+        let others = profiles(all.filter { $0.id != fillUp.id }, mpgById: map)
+        return hint(for: fillUp, mpg: mine, profiles: others, isIncluded: false, minHistory: minHistory)
     }
 
     /// Fill-ups that can be compared with `vehicleId`'s: those of vehicles with the same powertrain.
@@ -387,11 +434,11 @@ public enum Outliers {
     /// Hints for every fill-up that looks out of place, keyed by fill-up id.
     public static func checkAll(all: [FillUp], minHistory: Int = 5) -> [Int64: OutlierHint] {
         let map = Efficiency.mpgByFillUp(all)
+        let known = profiles(all, mpgById: map)
         var out: [Int64: OutlierHint] = [:]
         for f in all {
-            if let hint = check(f, all: all, minHistory: minHistory, mpgById: map) {
-                out[f.id] = hint
-            }
+            guard let mine = map[f.id] else { continue }
+            out[f.id] = hint(for: f, mpg: mine, profiles: known, isIncluded: true, minHistory: minHistory)
         }
         return out
     }

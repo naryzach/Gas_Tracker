@@ -194,4 +194,20 @@ public struct AppPrefs: Codable, Equatable, Sendable {
         self.choices = choices
         self.lastVehicleId = lastVehicleId
     }
+
+    /// A setting that is missing or unknown gets its usual value, and the others are kept.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            themeMode: c.value(.themeMode) ?? .system,
+            palette: c.value(.palette) ?? .sport,
+            wallpaperColors: c.value(.wallpaperColors) ?? false,
+            units: c.value(.units) ?? UnitSettings(),
+            currency: c.value(.currency) ?? CurrencySetting(),
+            openDetailsByDefault: c.value(.openDetailsByDefault) ?? false,
+            odometerByDefault: c.value(.odometerByDefault) ?? false,
+            choices: c.value(.choices) ?? ChoiceLists(),
+            lastVehicleId: c.value(.lastVehicleId) ?? 0
+        )
+    }
 }

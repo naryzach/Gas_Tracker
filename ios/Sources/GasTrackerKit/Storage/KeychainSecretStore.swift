@@ -3,7 +3,9 @@ import Security
 
 public protocol SecretStore: Sendable {
     func get(_ key: String) -> String?
-    func put(_ key: String, value: String?)
+    /// - Returns: whether it was stored.
+    @discardableResult
+    func put(_ key: String, value: String?) -> Bool
 }
 
 public enum SecretKeys {
@@ -34,18 +36,27 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
         return String(data: data, encoding: .utf8)
     }
 
-    public func put(_ key: String, value: String?) {
+    @discardableResult
+    public func put(_ key: String, value: String?) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key
         ]
-        SecItemDelete(query as CFDictionary)
-        guard let value = value, let data = value.data(using: .utf8) else { return }
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(addQuery as CFDictionary, nil)
+        guard let value else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let new: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        // The old one is only gone when the new one is stored.
+        let status = SecItemUpdate(query as CFDictionary, new as CFDictionary)
+        if status == errSecItemNotFound {
+            return SecItemAdd(query.merging(new) { _, new in new } as CFDictionary, nil) == errSecSuccess
+        }
+        return status == errSecSuccess
     }
 }
 
@@ -62,9 +73,11 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         return values[key]
     }
 
-    public func put(_ key: String, value: String?) {
+    @discardableResult
+    public func put(_ key: String, value: String?) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         values[key] = value
+        return true
     }
 }

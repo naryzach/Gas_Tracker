@@ -39,14 +39,6 @@ public enum BackupFormat {
     public static let format = "gas-tracker-backup"
     public static let version = 2
 
-    private static let stampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd-HHmm"
-        return f
-    }()
-
     private static let nameRegex = try! NSRegularExpression(pattern: #"^gas-tracker-backup-(\d{4}-\d{2}-\d{2}-\d{4}).*\.json$"#)
 
     public static func fileName(date: Date = Date(), timeZone: TimeZone = .current) -> String {
@@ -199,8 +191,8 @@ public enum BackupFormat {
         }
 
         func dbl(_ dict: [String: Any], _ key: String) -> Double? {
-            guard let val = dict[key], !(val is NSNull) else { return nil }
-            return (val as? NSNumber)?.doubleValue
+            guard let value = (dict[key] as? NSNumber)?.doubleValue, value.isFinite, abs(value) <= 1e9 else { return nil }
+            return value
         }
 
         func int64(_ dict: [String: Any], _ key: String) -> Int64? {
@@ -215,7 +207,10 @@ public enum BackupFormat {
             return def
         }
 
-        let vehicleArray = (root["vehicles"] as? [[String: Any]]) ?? []
+        // Without the lists it is only a part of a backup. Taking it for an empty one would delete everything.
+        guard let vehicleArray = root["vehicles"] as? [[String: Any]], let fillArray = root["fillUps"] as? [[String: Any]] else {
+            throw BackupFormatError.invalid("This backup file is damaged or incomplete.")
+        }
         var vehicles: [Vehicle] = []
         var seenIds = Set<Int64>()
 
@@ -251,7 +246,6 @@ public enum BackupFormat {
             ))
         }
 
-        let fillArray = (root["fillUps"] as? [[String: Any]]) ?? []
         var fillUps: [FillUp] = []
         for (i, o) in fillArray.enumerated() {
             guard let vehicleId = int64(o, "vehicleId") else {

@@ -5,8 +5,8 @@ public final class WebDavTarget: BackupTarget, @unchecked Sendable {
     public let label: String
     private let baseUrl: URL
     private let authHeader: String
-    private let pinnedSha256: String?
     private let session: URLSession
+    private let trust: WebDavTls.PinnedSessionDelegate
 
     private static let propfindBody = """
     <?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/><d:resourcetype/></d:prop></d:propfind>
@@ -19,178 +19,186 @@ public final class WebDavTarget: BackupTarget, @unchecked Sendable {
         pinnedSha256: String?,
         label: String
     ) throws {
-        let normalized = folderUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let withSlash = normalized.hasSuffix("/") ? normalized : normalized + "/"
-        guard let url = URL(string: withSlash),
-              url.scheme?.lowercased() == "https",
-              url.host != nil
-        else {
-            throw BackupError.message("The server address must start with https:// so your password is protected.")
-        }
-        self.baseUrl = url
+        let address = try Self.parse(folderUrl)
+        self.baseUrl = address
         self.label = label
-        self.pinnedSha256 = pinnedSha256
         let creds = Data("\(username):\(password)".utf8).base64EncodedString()
         self.authHeader = "Basic \(creds)"
-        self.session = WebDavTls.makeSession(pinnedSha256: pinnedSha256)
+        let connection = WebDavTls.makeSession(pinnedSha256: pinnedSha256, origin: address)
+        self.session = connection.session
+        self.trust = connection.trust
     }
 
     deinit {
         session.finishTasksAndInvalidate()
     }
 
-    private func makeRequest(url: URL, method: String, contentType: String? = nil, body: Data? = nil, headers: [String: String] = [:]) -> URLRequest {
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.setValue(authHeader, forHTTPHeaderField: "Authorization")
-        if let ct = contentType {
-            req.setValue(ct, forHTTPHeaderField: "Content-Type")
+    /// The folder's address, ending with a slash. `https://` is added when it was left out.
+    public static func parse(_ raw: String) throws -> URL {
+        let typed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { throw BackupError.message("Enter the address of the server.") }
+        let full = typed.contains("://") ? typed : "https://\(typed)"
+        let encoded = full.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(CharacterSet(charactersIn: "%[]"))) ?? full
+        guard var parts = URLComponents(string: full) ?? URLComponents(string: encoded), let host = parts.host, !host.isEmpty else {
+            throw BackupError.message("That isn't a server address. It looks like https://nas.example.com:8443/backups.")
         }
-        for (k, v) in headers {
-            req.setValue(v, forHTTPHeaderField: k)
+        guard parts.scheme?.lowercased() == "https" else {
+            throw BackupError.message("The server address must start with https:// so your password is protected.")
         }
-        req.httpBody = body
-        return req
+        parts.scheme = "https"
+        parts.user = nil
+        parts.password = nil
+        parts.query = nil
+        parts.fragment = nil
+        if !parts.path.hasSuffix("/") { parts.path += "/" }
+        guard let url = parts.url else { throw BackupError.message("That isn't a server address.") }
+        return url
     }
 
-    private func execute(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    // MARK: - Requests
+
+    private func request(_ method: String, _ url: URL, contentType: String? = nil, headers: [String: String] = [:]) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return request
+    }
+
+    private func readable(_ error: Error) -> Error {
+        if error is BackupError || error is CancellationError { return error }
+        if trust.refusedCertificate {
+            return BackupError.certificateNotTrusted("This server's security certificate isn't trusted by your device.")
+        }
+        guard let problem = error as? URLError else { return BackupError.message("Network problem: \(error.localizedDescription)") }
+        let host = baseUrl.host ?? "the server"
+        switch problem.code {
+        case .cancelled:
+            return CancellationError()
+        case .notConnectedToInternet:
+            return BackupError.message("The phone is offline.")
+        case .cannotFindHost, .dnsLookupFailed:
+            return BackupError.message("Can't find \(host). Check the address and that you're on the right network.")
+        case .timedOut:
+            return BackupError.message("\(host) took too long to answer.")
+        case .cannotConnectToHost:
+            return BackupError.message("Couldn't connect to \(host). Is it on, and is the port right?")
+        case .networkConnectionLost:
+            return BackupError.message("The connection to \(host) broke off.")
+        default:
+            return BackupError.message(problem.localizedDescription)
+        }
+    }
+
+    /// Sends a request, and throws when the answer is none of the expected ones.
+    @discardableResult
+    private func send(_ request: URLRequest, body: Data? = nil, ok: Set<Int>) async throws -> (data: Data, status: Int) {
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
+            let answer: (Data, URLResponse)
+            if let body {
+                answer = try await session.upload(for: request, from: body)
+            } else {
+                answer = try await session.data(for: request)
+            }
+            guard let status = (answer.1 as? HTTPURLResponse)?.statusCode else {
                 throw BackupError.message("Unexpected response from server.")
             }
-            return (data, http)
-        } catch let err as BackupError {
-            throw err
-        } catch let err as URLError {
-            switch err.code {
-            case .serverCertificateUntrusted,
-                 .serverCertificateHasBadDate,
-                 .serverCertificateHasUnknownRoot,
-                 .serverCertificateNotYetValid,
-                 .secureConnectionFailed,
-                 .cancelled:
-                // When our PinnedSessionDelegate cancels a TLS challenge, URLSession reports .cancelled or .serverCertificateUntrusted
-                if err.code == .cancelled || err.code == .secureConnectionFailed ||
-                   err.code == .serverCertificateUntrusted || err.code == .serverCertificateHasUnknownRoot ||
-                   err.code == .serverCertificateHasBadDate || err.code == .serverCertificateNotYetValid {
-                    throw BackupError.certificateNotTrusted("This server's security certificate isn't trusted by your device.")
-                }
-                throw BackupError.message("Network problem: \(err.localizedDescription)")
-            case .cannotFindHost, .dnsLookupFailed:
-                throw BackupError.message("Can't find that server. Check the address and that you're on the right network.")
-            case .timedOut:
-                throw BackupError.message("The server took too long to answer.")
-            case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
-                throw BackupError.message("Couldn't connect to the server. Is it on, and is the port right?")
-            default:
-                throw BackupError.message("Network problem: \(err.localizedDescription)")
-            }
+            guard ok.contains(status) else { throw Self.failure(status) }
+            return (answer.0, status)
         } catch {
-            throw BackupError.message("Network problem: \(error.localizedDescription)")
+            throw readable(error)
         }
     }
 
-    private func failure(code: Int) -> BackupError {
-        switch code {
+    private static func failure(_ status: Int) -> BackupError {
+        switch status {
         case 401: return .message("The server didn't accept that username and password.")
         case 403: return .message("That user isn't allowed to use this folder.")
-        case 404: return .message("The folder wasn't found on the server.")
+        case 404, 409: return .message("The folder wasn't found on the server. Check the part after the server name.")
         case 405, 501: return .message("This address doesn't look like a WebDAV folder.")
+        case 413: return .message("The backup is bigger than the server allows.")
         case 507: return .message("The server is out of space.")
-        default: return .message("The server answered \(code).")
+        default: return .message("The server answered with error \(status).")
         }
     }
+
+    private static let written: Set<Int> = [200, 201, 204]
+    private static let deleted: Set<Int> = [200, 202, 204, 404]
+
+    private func url(_ name: String) -> URL { baseUrl.appendingPathComponent(name, isDirectory: false) }
 
     private func ensureFolder() async throws {
-        let segments = baseUrl.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        guard var comps = URLComponents(url: baseUrl, resolvingAgainstBaseURL: false) else { return }
-        for i in 1...max(1, segments.count) {
-            if segments.isEmpty { break }
-            comps.path = "/" + segments.prefix(i).joined(separator: "/") + "/"
-            if let folderUrl = comps.url {
-                let req = makeRequest(url: folderUrl, method: "MKCOL")
-                _ = try await execute(req)
-            }
+        guard var parts = URLComponents(url: baseUrl, resolvingAgainstBaseURL: false) else { return }
+        let names = parts.path.split(separator: "/")
+        guard !names.isEmpty else { return }
+        for depth in 1...names.count {
+            parts.path = "/" + names.prefix(depth).joined(separator: "/") + "/"
+            guard let folder = parts.url else { return }
+            let isLast = depth == names.count
+            // 405 means that it is there already. The folders above often belong to somebody else, so only the last one counts.
+            let others: Set<Int> = isLast ? [] : [401, 403, 404, 409, 500, 501]
+            try await send(request("MKCOL", folder), ok: Self.written.union([301, 302, 405]).union(others))
         }
     }
 
-    /// Checks the address, login, and certificate. Returns how many backups exist in the folder.
+    private func entries(depth: String) async throws -> [WebDavXml.Entry]? {
+        let ask = request("PROPFIND", baseUrl, contentType: "application/xml", headers: ["Depth": depth])
+        let answer = try await send(ask, body: Data(Self.propfindBody.utf8), ok: [200, 207, 404])
+        guard answer.status != 404 else { return nil }
+        return try WebDavXml.parse(String(decoding: answer.data, as: UTF8.self))
+    }
+
+    // MARK: - BackupTarget
+
+    /// Checks the address, login, certificate and that a file can be written. Returns how many backups exist in the folder.
     public func test() async throws -> Int {
-        let req = makeRequest(
-            url: baseUrl,
-            method: "PROPFIND",
-            contentType: "application/xml",
-            body: Data(Self.propfindBody.utf8),
-            headers: ["Depth": "0"]
-        )
-        let (_, http) = try await execute(req)
-        switch http.statusCode {
-        case 200, 207:
-            break
-        case 404:
-            try await ensureFolder()
-        default:
-            throw failure(code: http.statusCode)
-        }
+        if try await entries(depth: "0") == nil { try await ensureFolder() }
+        let probe = url(".gas-tracker-write-test")
+        try await send(request("PUT", probe, contentType: "text/plain"), body: Data("ok".utf8), ok: Self.written)
+        _ = try? await send(request("DELETE", probe), ok: Self.deleted)
         return try await list().count
     }
 
     public func list() async throws -> [RemoteBackup] {
-        let req = makeRequest(
-            url: baseUrl,
-            method: "PROPFIND",
-            contentType: "application/xml",
-            body: Data(Self.propfindBody.utf8),
-            headers: ["Depth": "1"]
-        )
-        let (data, http) = try await execute(req)
-        if http.statusCode == 404 {
-            return []
-        }
-        guard http.statusCode == 207 || http.statusCode == 200 else {
-            throw failure(code: http.statusCode)
-        }
-        let body = String(data: data, encoding: .utf8) ?? ""
-        let entries = try WebDavXml.parse(body)
-        return entries
+        (try await entries(depth: "1") ?? [])
             .filter { !$0.isFolder && BackupFormat.isBackupName($0.name) }
             .map { RemoteBackup(name: $0.name, sizeBytes: $0.size, modifiedMillis: $0.modifiedMillis) }
     }
 
+    private static func unfinished(_ name: String) -> String { ".\(name).tmp" }
+    private static func isUnfinished(_ name: String) -> Bool { name.hasPrefix(".gas-tracker-backup-") && name.hasSuffix(".tmp") }
+
     public func write(name: String, data: Data) async throws {
-        let fileUrl = baseUrl.appendingPathComponent(name)
-        let putReq = makeRequest(url: fileUrl, method: "PUT", contentType: "application/json", body: data)
-        var (_, http) = try await execute(putReq)
-        if http.statusCode == 409 || http.statusCode == 404 {
-            try await ensureFolder()
-            (_, http) = try await execute(putReq)
+        if try await entries(depth: "0") == nil { try await ensureFolder() }
+        // The backup gets its real name only when all of it has arrived.
+        let part = url(Self.unfinished(name))
+        let target = url(name)
+        try await send(request("PUT", part, contentType: "application/json"), body: data, ok: Self.written)
+        do {
+            try await send(request("MOVE", part, headers: ["Destination": target.absoluteString, "Overwrite": "T"]), ok: Self.written)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // A server that can't rename gets the file directly.
+            _ = try? await send(request("DELETE", part), ok: Self.deleted)
+            try await send(request("PUT", target, contentType: "application/json"), body: data, ok: Self.written)
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw failure(code: http.statusCode)
+        // What broke off earlier is of no use to anyone.
+        for old in (try? await entries(depth: "1")) ?? [] where !old.isFolder && Self.isUnfinished(old.name) {
+            _ = try? await send(request("DELETE", url(old.name)), ok: Self.deleted)
         }
     }
 
     public func read(name: String) async throws -> Data {
-        let fileUrl = baseUrl.appendingPathComponent(name)
-        let req = makeRequest(url: fileUrl, method: "GET")
-        let (data, http) = try await execute(req)
-        guard (200...299).contains(http.statusCode) else {
-            throw failure(code: http.statusCode)
-        }
-        guard !data.isEmpty else {
-            throw BackupError.message("The server sent an empty file.")
-        }
+        guard BackupFormat.isBackupName(name) else { throw BackupError.message("That is not a backup.") }
+        let data = try await send(request("GET", url(name)), ok: [200]).data
+        guard !data.isEmpty else { throw BackupError.message("The server sent an empty file.") }
         return data
     }
 
     public func delete(name: String) async throws {
         guard BackupFormat.isBackupName(name) else { return }
-        let fileUrl = baseUrl.appendingPathComponent(name)
-        let req = makeRequest(url: fileUrl, method: "DELETE")
-        let (_, http) = try await execute(req)
-        guard (200...299).contains(http.statusCode) || http.statusCode == 404 else {
-            throw failure(code: http.statusCode)
-        }
+        try await send(request("DELETE", url(name)), ok: Self.deleted)
     }
 }

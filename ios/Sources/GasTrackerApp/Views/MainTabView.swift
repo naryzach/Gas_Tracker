@@ -6,6 +6,8 @@ import GasTrackerKit
 public struct MainTabView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var keyboardUp = false
 
     public init() {}
 
@@ -21,8 +23,9 @@ public struct MainTabView: View {
         GasColors.resolved(dark: isDark, paletteId: state.prefs.palette)
     }
 
+    /// Hidden above the keyboard, where it would take the room that the form needs.
     private var showBottomBar: Bool {
-        state.navPath.isEmpty
+        state.navPath.isEmpty && !keyboardUp
     }
 
     public var body: some View {
@@ -63,6 +66,7 @@ public struct MainTabView: View {
                     }
                 }
                 .background(colors.bg.ignoresSafeArea())
+                .background(SwipeBack { state.navPath.last?.keepsInput != true })
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: AppDestination.self) { dest in
                     destinationView(for: dest)
@@ -77,8 +81,28 @@ public struct MainTabView: View {
                 }
                 .padding(.bottom, showBottomBar ? 92 : 24)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.toast?.id)
+                .onTapGesture { state.dismissToast() }
             }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.toast?.id)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .active: state.becameActive()
+            case .background: state.leftScreen()
+            default: break
+            }
+        }
+        .task { state.becameActive() }
+        .alert(
+            state.problem?.title ?? "",
+            isPresented: Binding(get: { state.problem != nil }, set: { if !$0 { state.problem = nil } }),
+            presenting: state.problem
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { problem in
+            Text(problem.message)
         }
         .preferredColorScheme(state.prefs.themeMode.preferredColorScheme)
         .environment(\.gasColors, colors)

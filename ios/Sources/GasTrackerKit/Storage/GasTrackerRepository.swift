@@ -25,6 +25,21 @@ public struct GasTrackerDatabasePayload: Codable, Sendable {
         self.currencySymbol = prefs.currency.symbol()
         self.selectedVehicleId = selectedVehicleId
     }
+
+    /// Leaves out an entry that can't be read, and keeps all the others.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard c.contains(.vehicles) || c.contains(.fillUps) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "This is no Gas Tracker file."))
+        }
+        vehicles = c.list(.vehicles)
+        fillUps = c.list(.fillUps)
+        prefs = c.value(.prefs)
+        hasInitialized = c.value(.hasInitialized)
+        unitSettings = c.value(.unitSettings)
+        currencySymbol = c.value(.currencySymbol)
+        selectedVehicleId = c.value(.selectedVehicleId)
+    }
 }
 
 public enum RestoreMode: String, CaseIterable, Identifiable, Sendable {
@@ -40,29 +55,33 @@ public enum RestoreMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Vehicles, fill-ups and settings, in one JSON file. Can be used from any thread.
 public final class GasTrackerRepository: @unchecked Sendable {
+    /// All data at one moment.
+    public struct Snapshot: Equatable, Sendable {
+        public var vehicles: [Vehicle] = []
+        public var fillUps: [FillUp] = []
+        public var prefs = AppPrefs()
+        public var selectedVehicleId: Int64?
+    }
+
     public let baseDirectory: URL
-    private let dbFile: URL
+    private let file: DataFile
     private let lock = NSLock()
+    private var data = Snapshot()
+    private var changes = 0
 
-    public private(set) var vehicles: [Vehicle] = []
-    public private(set) var fillUps: [FillUp] = []
-    public private(set) var prefs: AppPrefs = AppPrefs()
-    public private(set) var selectedVehicleId: Int64? = nil
-    public private(set) var hasInitialized: Bool = false
+    public var vehicles: [Vehicle] { snapshot().vehicles }
+    public var fillUps: [FillUp] { snapshot().fillUps }
+    public var prefs: AppPrefs { snapshot().prefs }
+    public var selectedVehicleId: Int64? { snapshot().selectedVehicleId }
+    public var unitSettings: UnitSettings { prefs.units }
+    public var currencySymbol: String { prefs.currency.symbol() }
 
-    public var unitSettings: UnitSettings {
-        prefs.units
-    }
-
-    public var currencySymbol: String {
-        prefs.currency.symbol()
-    }
-
-    public init(baseDirectory: URL) {
+    /// - Parameter saveDelay: how long to collect changes before they are written. 0 writes every change at once.
+    public init(baseDirectory: URL, saveDelay: TimeInterval = 0) {
         self.baseDirectory = baseDirectory
-        self.dbFile = baseDirectory.appendingPathComponent("gas_tracker.json")
-        try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        self.file = DataFile(url: baseDirectory.appendingPathComponent("gas_tracker.json"), delay: saveDelay)
         load()
     }
 
@@ -71,373 +90,341 @@ public final class GasTrackerRepository: @unchecked Sendable {
         return docs.appendingPathComponent("GasTracker", isDirectory: true)
     }
 
-    public func load() {
+    public func snapshot() -> Snapshot {
         lock.lock()
         defer { lock.unlock() }
+        return data
+    }
 
-        guard let data = try? Data(contentsOf: dbFile) else {
-            // Start cleanly with no resurrected demo fill-ups (matches Android v2.0.2).
-            self.vehicles = []
-            self.fillUps = []
-            self.prefs = AppPrefs()
-            self.selectedVehicleId = nil
-            self.hasInitialized = true
-            saveLocked()
-            return
+    /// Goes up with every change, so that what was worked out from the data can be kept until then.
+    public var revision: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return changes
+    }
+
+    public var problem: DataFile.Problem? { file.problem }
+
+    /// Called on the main thread when the data could not be read or written.
+    public func onProblem(_ handler: @escaping (DataFile.Problem) -> Void) { file.onProblem(handler) }
+
+    /// Writes what is still waiting. Call it when the app leaves the screen.
+    public func flush() { file.flush() }
+
+    private func load() {
+        guard let payload = file.load({ try JSONDecoder().decode(GasTrackerDatabasePayload.self, from: $0) }) else { return }
+        var loaded = Snapshot()
+        var knownVehicles = Set<Int64>()
+        loaded.vehicles = payload.vehicles.filter { knownVehicles.insert($0.id).inserted }
+        var knownFillUps = Set<Int64>()
+        loaded.fillUps = payload.fillUps.filter { knownFillUps.insert($0.id).inserted }
+        if let prefs = payload.prefs {
+            loaded.prefs = prefs
+        } else {
+            // A file from the first version for the iPhone
+            if let units = payload.unitSettings { loaded.prefs.units = units }
+            if let symbol = payload.currencySymbol { loaded.prefs.currency = CurrencySetting.fromSymbol(symbol) }
         }
+        let last = payload.selectedVehicleId ?? loaded.prefs.lastVehicleId
+        loaded.selectedVehicleId = knownVehicles.contains(last) ? last : loaded.vehicles.first?.id
+        data = loaded
+    }
 
-        let decoder = JSONDecoder()
-        if let payload = try? decoder.decode(GasTrackerDatabasePayload.self, from: data) {
-            self.vehicles = payload.vehicles
-            self.fillUps = payload.fillUps
-            if let loadedPrefs = payload.prefs {
-                self.prefs = loadedPrefs
-            } else {
-                var migrated = AppPrefs()
-                if let u = payload.unitSettings { migrated.units = u }
-                if let sym = payload.currencySymbol { migrated.currency = CurrencySetting.fromSymbol(sym) }
-                self.prefs = migrated
+    /// Changes the data and saves it.
+    private func change<T>(_ body: (inout Snapshot) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        let before = data
+        let result = body(&data)
+        if data != before {
+            changes += 1
+            let new = data
+            file.save {
+                let payload = GasTrackerDatabasePayload(
+                    vehicles: new.vehicles,
+                    fillUps: new.fillUps,
+                    prefs: new.prefs,
+                    selectedVehicleId: new.selectedVehicleId
+                )
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                return try encoder.encode(payload)
             }
-            self.selectedVehicleId = payload.selectedVehicleId ?? (prefs.lastVehicleId > 0 ? prefs.lastVehicleId : vehicles.first?.id)
-            self.hasInitialized = true
         }
+        return result
     }
 
-    public func save() {
-        lock.lock()
-        defer { lock.unlock() }
-        saveLocked()
-    }
-
-    private func saveLocked() {
-        let payload = GasTrackerDatabasePayload(
-            vehicles: self.vehicles,
-            fillUps: self.fillUps,
-            prefs: self.prefs,
-            hasInitialized: true,
-            selectedVehicleId: self.selectedVehicleId
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(payload) {
-            try? data.write(to: dbFile, options: .atomic)
-        }
-    }
+    private static func nextId(_ ids: [Int64]) -> Int64 { max(0, ids.max() ?? 0) + 1 }
 
     // MARK: - Vehicle Management
 
     public func selectVehicle(id: Int64?) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.selectedVehicleId = id
-        if let id = id {
-            self.prefs.lastVehicleId = id
+        change { data in
+            data.selectedVehicleId = id
+            if let id { data.prefs.lastVehicleId = id }
         }
-        saveLocked()
     }
 
     @discardableResult
     public func addVehicle(_ vehicle: Vehicle) -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
-        var v = vehicle
-        let nextId = (vehicles.map(\.id).max() ?? 0) + 1
-        v.id = nextId
-        vehicles.append(v)
-        if selectedVehicleId == nil {
-            selectedVehicleId = nextId
-            prefs.lastVehicleId = nextId
+        change { data in
+            var new = vehicle
+            new.id = Self.nextId(data.vehicles.map(\.id))
+            data.vehicles.append(new)
+            if data.selectedVehicleId == nil {
+                data.selectedVehicleId = new.id
+                data.prefs.lastVehicleId = new.id
+            }
+            return new.id
         }
-        saveLocked()
-        return nextId
     }
 
     public func updateVehicle(_ vehicle: Vehicle) {
-        lock.lock()
-        defer { lock.unlock() }
-        if let idx = vehicles.firstIndex(where: { $0.id == vehicle.id }) {
-            vehicles[idx] = vehicle
-            saveLocked()
+        change { data in
+            guard let index = data.vehicles.firstIndex(where: { $0.id == vehicle.id }) else { return }
+            data.vehicles[index] = vehicle
         }
     }
 
     public func deleteVehicle(id: Int64) {
-        lock.lock()
-        defer { lock.unlock() }
-        vehicles.removeAll { $0.id == id }
-        fillUps.removeAll { $0.vehicleId == id }
-        if selectedVehicleId == id {
-            selectedVehicleId = vehicles.first?.id
+        change { data in
+            data.vehicles.removeAll { $0.id == id }
+            data.fillUps.removeAll { $0.vehicleId == id }
+            if data.selectedVehicleId == id { data.selectedVehicleId = data.vehicles.first?.id }
+            if data.prefs.lastVehicleId == id { data.prefs.lastVehicleId = data.vehicles.first?.id ?? 0 }
         }
-        if prefs.lastVehicleId == id {
-            prefs.lastVehicleId = vehicles.first?.id ?? 0
-        }
-        saveLocked()
     }
 
     // MARK: - Fill-Up Management
 
     @discardableResult
     public func addFillUp(_ fillUp: FillUp) -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
-        var f = fillUp
-        let nextId = (fillUps.map(\.id).max() ?? 0) + 1
-        f.id = nextId
-        fillUps.append(f)
-        saveLocked()
-        return nextId
+        change { data in
+            var new = fillUp
+            new.id = Self.nextId(data.fillUps.map(\.id))
+            data.fillUps.append(new)
+            return new.id
+        }
     }
 
     /// Re-inserts a previously deleted fill-up (for Undo delete).
     @discardableResult
     public func restoreFillUp(_ fillUp: FillUp) -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
-        var f = fillUp
-        if f.id <= 0 || fillUps.contains(where: { $0.id == f.id }) {
-            f.id = (fillUps.map(\.id).max() ?? 0) + 1
+        change { data in
+            var old = fillUp
+            if old.id <= 0 || data.fillUps.contains(where: { $0.id == old.id }) {
+                old.id = Self.nextId(data.fillUps.map(\.id))
+            }
+            data.fillUps.append(old)
+            return old.id
         }
-        fillUps.append(f)
-        saveLocked()
-        return f.id
     }
 
     public func updateFillUp(_ fillUp: FillUp) {
-        lock.lock()
-        defer { lock.unlock() }
-        if let idx = fillUps.firstIndex(where: { $0.id == fillUp.id }) {
-            fillUps[idx] = fillUp
-            saveLocked()
+        change { data in
+            guard let index = data.fillUps.firstIndex(where: { $0.id == fillUp.id }) else { return }
+            data.fillUps[index] = fillUp
         }
     }
 
     public func deleteFillUp(id: Int64) {
-        lock.lock()
-        defer { lock.unlock() }
-        fillUps.removeAll { $0.id == id }
-        saveLocked()
+        change { $0.fillUps.removeAll { $0.id == id } }
     }
 
     public func deleteAllFillUps(for vehicleId: Int64? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        if let vId = vehicleId {
-            fillUps.removeAll { $0.vehicleId == vId }
-        } else {
-            fillUps.removeAll()
+        change { data in
+            if let vehicleId {
+                data.fillUps.removeAll { $0.vehicleId == vehicleId }
+            } else {
+                data.fillUps.removeAll()
+            }
         }
-        saveLocked()
     }
 
     /// Replaces every vehicle and fill-up (used by Backup Restore in Replace mode).
-    public func replaceAll(vehicles newVehicles: [Vehicle], fillUps newFillUps: [FillUp]) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.vehicles = newVehicles
-        var nextFillId: Int64 = 1
-        self.fillUps = newFillUps.map { f in
-            var copy = f
-            copy.id = nextFillId
-            nextFillId += 1
-            return copy
+    public func replaceAll(vehicles: [Vehicle], fillUps: [FillUp]) {
+        change { data in
+            data.vehicles = vehicles
+            data.fillUps = fillUps.enumerated().map { index, fillUp in
+                var copy = fillUp
+                copy.id = Int64(index + 1)
+                return copy
+            }
+            data.selectedVehicleId = vehicles.first?.id
+            data.prefs.lastVehicleId = vehicles.first?.id ?? 0
         }
-        self.selectedVehicleId = newVehicles.first?.id
-        self.prefs.lastVehicleId = newVehicles.first?.id ?? 0
-        saveLocked()
     }
 
-    /// Merges vehicles and fill-ups from a backup without duplicating matching entries.
+    /// Merges vehicles and fill-ups from a backup without duplicating matching entries. A vehicle is the same one when it
+    /// has the same name and runs on the same: an electric car never takes over the fill-ups of a gas car.
     /// Returns `(addedVehicles, addedFillUps, skippedFillUps)`.
     @discardableResult
     public func mergeAll(vehicles incomingVehicles: [Vehicle], fillUps incomingFillUps: [FillUp]) -> (addedVehicles: Int, addedFillUps: Int, skippedFillUps: Int) {
-        lock.lock()
-        defer { lock.unlock() }
+        change { data in
+            var result = (addedVehicles: 0, addedFillUps: 0, skippedFillUps: 0)
+            var idMap: [Int64: Int64] = [:]
+            // Only what was here before: two vehicles of the same name in the backup stay two.
+            var free = data.vehicles
+            var nextVehicle = Self.nextId(data.vehicles.map(\.id))
+            for incoming in incomingVehicles {
+                let match = free.firstIndex {
+                    $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame && $0.powertrain == incoming.powertrain
+                }
+                if let match {
+                    idMap[incoming.id] = free[match].id
+                    free.remove(at: match)
+                    continue
+                }
+                var new = incoming
+                new.id = nextVehicle
+                nextVehicle += 1
+                data.vehicles.append(new)
+                idMap[incoming.id] = new.id
+                result.addedVehicles += 1
+            }
 
-        var idMap: [Int64: Int64] = [:]
-        var existingByName: [String: Vehicle] = [:]
-        for v in vehicles {
-            existingByName[v.name.lowercased()] = v
+            var known = KnownFillUps(data.fillUps)
+            var nextFillUp = Self.nextId(data.fillUps.map(\.id))
+            for incoming in incomingFillUps {
+                guard let vehicleId = idMap[incoming.vehicleId] else {
+                    result.skippedFillUps += 1
+                    continue
+                }
+                var new = incoming
+                new.vehicleId = vehicleId
+                guard !known.contains(new, comparePrice: true) else {
+                    result.skippedFillUps += 1
+                    continue
+                }
+                new.id = nextFillUp
+                nextFillUp += 1
+                data.fillUps.append(new)
+                known.insert(new)
+                result.addedFillUps += 1
+            }
+            if data.selectedVehicleId == nil { data.selectedVehicleId = data.vehicles.first?.id }
+            return result
+        }
+    }
+
+    /// Finds fill-ups that are there already, without comparing each new one with all the others.
+    private struct KnownFillUps {
+        private struct Day: Hashable {
+            let vehicleId: Int64
+            let date: String
         }
 
-        var addedVehicles = 0
-        for inc in incomingVehicles {
-            let key = inc.name.lowercased()
-            if let match = existingByName[key] {
-                idMap[inc.id] = match.id
-            } else {
-                let nextVId = (vehicles.map(\.id).max() ?? 0) + 1
-                var created = inc
-                created.id = nextVId
-                vehicles.append(created)
-                existingByName[key] = created
-                idMap[inc.id] = nextVId
-                addedVehicles += 1
+        private var byDay: [Day: [FillUp]] = [:]
+
+        init(_ fillUps: [FillUp]) {
+            byDay = Dictionary(grouping: fillUps) { Day(vehicleId: $0.vehicleId, date: $0.date) }
+        }
+
+        func contains(_ fillUp: FillUp, comparePrice: Bool) -> Bool {
+            (byDay[Day(vehicleId: fillUp.vehicleId, date: fillUp.date)] ?? []).contains {
+                abs($0.gallons - fillUp.gallons) < 0.001 &&
+                    abs($0.tripMiles - fillUp.tripMiles) < 0.001 &&
+                    (!comparePrice || abs($0.pricePerGallon - fillUp.pricePerGallon) < 0.001)
             }
         }
 
-        var addedFillUps = 0
-        var skippedFillUps = 0
-        for inc in incomingFillUps {
-            guard let targetVehicleId = idMap[inc.vehicleId] else {
-                skippedFillUps += 1
-                continue
-            }
-            let duplicate = fillUps.contains { existing in
-                existing.vehicleId == targetVehicleId &&
-                existing.date == inc.date &&
-                abs(existing.gallons - inc.gallons) < 0.001 &&
-                abs(existing.tripMiles - inc.tripMiles) < 0.001 &&
-                abs(existing.pricePerGallon - inc.pricePerGallon) < 0.001
-            }
-            if duplicate {
-                skippedFillUps += 1
-                continue
-            }
-            let nextFId = (fillUps.map(\.id).max() ?? 0) + 1
-            var copy = inc
-            copy.id = nextFId
-            copy.vehicleId = targetVehicleId
-            fillUps.append(copy)
-            addedFillUps += 1
+        mutating func insert(_ fillUp: FillUp) {
+            byDay[Day(vehicleId: fillUp.vehicleId, date: fillUp.date), default: []].append(fillUp)
         }
-
-        if selectedVehicleId == nil {
-            selectedVehicleId = vehicles.first?.id
-        }
-        saveLocked()
-        return (addedVehicles, addedFillUps, skippedFillUps)
     }
 
     // MARK: - Settings Management
 
     public func updatePrefs(_ transform: (inout AppPrefs) -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        transform(&self.prefs)
-        saveLocked()
+        change { transform(&$0.prefs) }
     }
 
     public func applyBackupPrefs(_ backupPrefs: AppPrefs) {
-        lock.lock()
-        defer { lock.unlock() }
-        let keepLastVehicle = self.prefs.lastVehicleId
-        self.prefs = backupPrefs
-        self.prefs.lastVehicleId = keepLastVehicle
-        saveLocked()
+        change { data in
+            let lastVehicle = data.prefs.lastVehicleId
+            data.prefs = backupPrefs
+            data.prefs.lastVehicleId = lastVehicle
+        }
     }
 
-    public func updateUnitSettings(_ settings: UnitSettings) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.prefs.units = settings
-        saveLocked()
-    }
+    public func updateUnitSettings(_ settings: UnitSettings) { updatePrefs { $0.units = settings } }
 
-    public func updateCurrency(_ currency: CurrencySetting) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.prefs.currency = currency
-        saveLocked()
-    }
+    public func updateCurrency(_ currency: CurrencySetting) { updatePrefs { $0.currency = currency } }
 
-    public func updateCurrencySymbol(_ symbol: String) {
-        updateCurrency(CurrencySetting.fromSymbol(symbol))
-    }
+    public func updateCurrencySymbol(_ symbol: String) { updateCurrency(CurrencySetting.fromSymbol(symbol)) }
 
     // MARK: - CSV Import & Export
 
     public func exportCsv() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return CsvFormat.export(fillUps: fillUps, vehicles: vehicles)
+        let now = snapshot()
+        return CsvFormat.export(fillUps: now.fillUps, vehicles: now.vehicles)
     }
 
+    /// Adds the fill-ups of a CSV file, and the vehicles that they need. Skipped are rows that can't be read, that are
+    /// here already, or that put gas into an electric vehicle.
     public func importCsv(_ csvText: String) -> (imported: Int, skipped: Int) {
-        lock.lock()
-        defer { lock.unlock() }
+        let file = CsvFormat.read(csvText)
+        guard !file.rows.isEmpty else { return (0, file.invalid) }
 
-        let rows = CsvFormat.parse(csvText)
-        guard !rows.isEmpty else { return (0, 0) }
+        // The usual amount tells a scooter from a car.
+        let amounts = Dictionary(grouping: file.rows) { $0.vehicle.lowercased() }
+            .mapValues { rows in rows.reduce(0) { $0 + $1.gallons } / Double(rows.count) }
 
-        var importedCount = 0
-        var skippedCount = 0
+        return change { data in
+            var imported = 0
+            var skipped = file.invalid
+            var byName = Dictionary(grouping: data.vehicles) { $0.name.lowercased() }
+            var known = KnownFillUps(data.fillUps)
+            var nextVehicle = Self.nextId(data.vehicles.map(\.id))
+            var nextFillUp = Self.nextId(data.fillUps.map(\.id))
 
-        var vehicleMap: [String: Vehicle] = [:]
-        for v in vehicles {
-            vehicleMap[v.name.lowercased()] = v
-        }
-
-        for row in rows {
-            let cleanName = InputRules.cleanVehicleName(row.vehicle)
-            let vKey = (cleanName.isEmpty ? "imported vehicle" : cleanName).lowercased()
-            var targetVehicle = vehicleMap[vKey]
-
-            if targetVehicle == nil {
-                let nextVId = (vehicles.map(\.id).max() ?? 0) + 1
-                let newV = Vehicle(
-                    id: nextVId,
-                    name: cleanName.isEmpty ? "Imported Vehicle" : cleanName,
-                    type: row.electric ? .car : VehicleType.inferFromAverageGallons(row.gallons),
-                    color: VehicleColors.forIndex(vehicles.count),
-                    powertrain: row.electric ? .electric : .gas
+            for row in file.rows {
+                let key = row.vehicle.lowercased()
+                let vehicle: Vehicle
+                let sameName = byName[key] ?? []
+                if let one = sameName.first(where: { $0.isElectric == row.electric }) {
+                    vehicle = one
+                } else if !sameName.isEmpty {
+                    skipped += 1
+                    continue
+                } else {
+                    vehicle = Vehicle(
+                        id: nextVehicle,
+                        name: row.vehicle,
+                        type: row.electric ? .car : VehicleType.inferFromAverageGallons(amounts[key] ?? row.gallons),
+                        color: VehicleColors.forIndex(data.vehicles.count),
+                        powertrain: row.electric ? .electric : .gas
+                    )
+                    nextVehicle += 1
+                    data.vehicles.append(vehicle)
+                    byName[key] = [vehicle]
+                }
+                let new = FillUp(
+                    id: nextFillUp,
+                    vehicleId: vehicle.id,
+                    date: row.date,
+                    gallons: row.gallons,
+                    pricePerGallon: row.price,
+                    tripMiles: row.miles,
+                    odometerMiles: row.odometer,
+                    fullTank: row.fullTank,
+                    skippedPrevious: row.missedPrevious,
+                    station: row.station,
+                    grade: row.grade,
+                    notes: row.notes,
+                    rating: row.rating
                 )
-                vehicles.append(newV)
-                targetVehicle = newV
-                vehicleMap[vKey] = newV
+                guard !known.contains(new, comparePrice: false) else {
+                    skipped += 1
+                    continue
+                }
+                nextFillUp += 1
+                data.fillUps.append(new)
+                known.insert(new)
+                imported += 1
             }
-
-            guard let vehicle = targetVehicle else {
-                skippedCount += 1
-                continue
-            }
-
-            // Skip mismatched powertrain rows or invalid rows
-            guard vehicle.isElectric == row.electric,
-                  row.gallons > 0,
-                  row.price >= 0,
-                  row.miles >= 0,
-                  let normalizedDate = InputRules.normalizeDate(row.date)
-            else {
-                skippedCount += 1
-                continue
-            }
-
-            let isDuplicate = fillUps.contains {
-                $0.vehicleId == vehicle.id && $0.date == normalizedDate &&
-                abs($0.gallons - row.gallons) < 0.001 &&
-                abs($0.tripMiles - row.miles) < 0.001
-            }
-
-            if isDuplicate {
-                skippedCount += 1
-                continue
-            }
-
-            let nextFId = (fillUps.map(\.id).max() ?? 0) + 1
-            let fillUp = FillUp(
-                id: nextFId,
-                vehicleId: vehicle.id,
-                date: normalizedDate,
-                gallons: row.gallons,
-                pricePerGallon: row.price,
-                tripMiles: row.miles,
-                odometerMiles: row.odometer,
-                fullTank: row.fullTank,
-                skippedPrevious: row.missedPrevious,
-                station: row.station,
-                grade: row.grade,
-                notes: row.notes,
-                rating: row.rating
-            )
-            fillUps.append(fillUp)
-            importedCount += 1
+            if data.selectedVehicleId == nil { data.selectedVehicleId = data.vehicles.first?.id }
+            return (imported, skipped)
         }
-
-        if selectedVehicleId == nil {
-            selectedVehicleId = vehicles.first?.id
-        }
-        saveLocked()
-        return (importedCount, skippedCount)
     }
 }

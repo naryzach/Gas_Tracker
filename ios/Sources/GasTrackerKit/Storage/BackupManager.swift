@@ -1,256 +1,255 @@
 import Foundation
-
-/// Local or iCloud Drive folder backup target using security-scoped bookmarks when available.
-public final class LocalFolderTarget: BackupTarget, @unchecked Sendable {
-    public let label: String
-    private let folderUrl: URL
-    private let bookmarkData: Data?
-
-    public init(destination: FolderDestination) {
-        self.label = "folder “\(destination.label)”"
-        self.folderUrl = URL(fileURLWithPath: destination.path, isDirectory: true)
-        self.bookmarkData = destination.bookmarkData
-    }
-
-    public init(directoryUrl: URL, label: String) {
-        self.label = label
-        self.folderUrl = directoryUrl
-        self.bookmarkData = nil
-    }
-
-    private func withResolvedFolder<T>(_ work: (URL) throws -> T) throws -> T {
-        var resolved = folderUrl
-        if let data = bookmarkData {
-            var stale = false
-            if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
-                resolved = url
-            }
-        }
-        let accessing = resolved.startAccessingSecurityScopedResource()
-        defer {
-            if accessing {
-                resolved.stopAccessingSecurityScopedResource()
-            }
-        }
-        return try work(resolved)
-    }
-
-    public func list() async throws -> [RemoteBackup] {
-        try withResolvedFolder { dir in
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: dir.path) else { return [] }
-            let urls = try fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            return urls.compactMap { url in
-                let name = url.lastPathComponent
-                guard BackupFormat.isBackupName(name) else { return nil }
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
-                if values?.isDirectory == true { return nil }
-                let size = values?.fileSize.map(Int64.init)
-                let modified = values?.contentModificationDate.map { Int64($0.timeIntervalSince1970 * 1000) }
-                return RemoteBackup(name: name, sizeBytes: size, modifiedMillis: modified)
-            }
-        }
-    }
-
-    public func write(name: String, data: Data) async throws {
-        try withResolvedFolder { dir in
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let dest = dir.appendingPathComponent(name)
-            try data.write(to: dest, options: .atomic)
-        }
-    }
-
-    public func read(name: String) async throws -> Data {
-        try withResolvedFolder { dir in
-            let src = dir.appendingPathComponent(name)
-            return try Data(contentsOf: src)
-        }
-    }
-
-    public func delete(name: String) async throws {
-        guard BackupFormat.isBackupName(name) else { return }
-        try withResolvedFolder { dir in
-            let target = dir.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: target.path) {
-                try FileManager.default.removeItem(at: target)
-            }
-        }
-    }
-}
+import Network
 
 /// Manages backup settings, status, execution, certificate inspection, restore (Merge/Replace), and undo-restore.
 public final class BackupManager: @unchecked Sendable {
+    /// Whether there is a connection, and whether using it costs money.
+    public typealias NetworkCheck = @Sendable () async -> (isOnline: Bool, isExpensive: Bool)
+
     public let repository: GasTrackerRepository
     public let secrets: any SecretStore
-    private let settingsFile: URL
+    private let settings: DataFile
     private let safetyDir: URL
     private let engine = BackupEngine()
+    private let network: NetworkCheck
     private let lock = NSLock()
+    private var state = PersistedState(config: BackupConfig(), status: BackupStatus())
+    private var isRunning = false
 
-    public private(set) var config: BackupConfig = BackupConfig()
-    public private(set) var status: BackupStatus = BackupStatus()
+    /// After a failure the automatic backup waits this long before it tries again.
+    private static let pauseAfterFailure: Int64 = 15 * 60_000
 
-    private struct PersistedState: Codable {
+    public var config: BackupConfig { locked { $0.config } }
+    public var status: BackupStatus { locked { $0.status } }
+
+    private struct PersistedState: Codable, Equatable {
         var config: BackupConfig
         var status: BackupStatus
+
+        init(config: BackupConfig, status: BackupStatus) {
+            self.config = config
+            self.status = status
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            config = c.value(.config) ?? BackupConfig()
+            status = c.value(.status) ?? BackupStatus()
+        }
     }
 
     public init(
         repository: GasTrackerRepository,
-        secrets: any SecretStore = KeychainSecretStore()
+        secrets: any SecretStore = KeychainSecretStore(),
+        network: @escaping NetworkCheck = BackupManager.currentNetwork
     ) {
         self.repository = repository
         self.secrets = secrets
-        self.settingsFile = repository.baseDirectory.appendingPathComponent("backup_settings.json")
+        self.network = network
+        self.settings = DataFile(url: repository.baseDirectory.appendingPathComponent("backup_settings.json"))
         self.safetyDir = repository.baseDirectory.appendingPathComponent("before-restore", isDirectory: true)
-        try? FileManager.default.createDirectory(at: safetyDir, withIntermediateDirectories: true)
-        loadSettings()
+        if let stored = settings.load({ try JSONDecoder().decode(PersistedState.self, from: $0) }) { state = stored }
     }
 
-    private func loadSettings() {
+    private func locked<T>(_ body: (inout PersistedState) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: settingsFile),
-              let state = try? JSONDecoder().decode(PersistedState.self, from: data)
-        else { return }
-        self.config = state.config
-        self.status = state.status
-    }
-
-    private func saveSettingsLocked() {
-        let state = PersistedState(config: config, status: status)
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(state) {
-            try? data.write(to: settingsFile, options: .atomic)
+        let before = state
+        let result = body(&state)
+        if state != before {
+            let new = state
+            settings.save {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                return try encoder.encode(new)
+            }
         }
-    }
-
-    private func currentState() -> (BackupConfig, BackupStatus) {
-        lock.withLock { (config, status) }
+        return result
     }
 
     public func updateConfig(_ transform: (inout BackupConfig) -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        transform(&config)
-        saveSettingsLocked()
-    }
-
-    public func recordOutcome(_ outcome: BackupEngine.Outcome, nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
-        lock.lock()
-        defer { lock.unlock() }
-        status.lastAttemptAt = nowMillis
-        if outcome.skippedUnchanged {
-            status.lastCheckedAt = nowMillis
-            status.lastError = nil
-        } else if outcome.ok {
-            status.lastSuccessAt = nowMillis
-            status.lastCheckedAt = nowMillis
-            status.lastError = nil
-            status.lastHash = outcome.hash
-            status.lastDestinations = outcome.results.map(\.label).joined(separator: " and ")
-        } else if let err = outcome.errorSummary {
-            status.lastError = err
+        locked { state in
+            let before = state.config
+            transform(&state.config)
+            if state.config.folder != before.folder || state.config.webdav != before.webdav {
+                // The new place has nothing yet, and what went wrong with the old one doesn't matter any more.
+                state.status.hashes = nil
+                state.status.lastHash = nil
+                state.status.lastError = nil
+            }
         }
-        saveSettingsLocked()
     }
 
-    public func snapshot(appVersion: String = "2.0.2") -> BackupData {
-        let iso = ISO8601DateFormatter().string(from: Date())
+    public func recordOutcome(_ outcome: BackupEngine.Outcome, nowMillis: Int64 = BackupManager.nowMillis()) {
+        locked { state in
+            state.status.lastAttemptAt = nowMillis
+            if outcome.skippedUnchanged {
+                state.status.lastCheckedAt = nowMillis
+                state.status.lastError = nil
+                return
+            }
+            var hashes = state.status.hashes ?? [:]
+            for result in outcome.results where result.error == nil { hashes[result.label] = outcome.hash }
+            state.status.hashes = hashes
+            if outcome.ok {
+                state.status.lastSuccessAt = nowMillis
+                state.status.lastCheckedAt = nowMillis
+                state.status.lastError = nil
+                state.status.lastHash = outcome.hash
+                state.status.lastDestinations = outcome.results.map(\.label).joined(separator: " and ")
+            } else if let error = outcome.errorSummary {
+                state.status.lastError = error
+            }
+        }
+    }
+
+    public static func nowMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    public static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+
+    public func snapshot(appVersion: String = BackupManager.appVersion) -> BackupData {
+        let now = repository.snapshot()
         return BackupData(
-            createdAt: iso,
+            createdAt: ISO8601DateFormatter().string(from: Date()),
             appVersion: appVersion,
-            vehicles: repository.vehicles,
-            fillUps: repository.fillUps,
-            prefs: repository.prefs
+            vehicles: now.vehicles,
+            fillUps: now.fillUps,
+            prefs: now.prefs
         )
     }
 
-    public func targets(onlyEnabled: Bool = true) -> ([any BackupTarget], [String]) {
-        lock.lock()
-        let cfg = config
-        lock.unlock()
-
+    /// The places to back up to, and what is wrong with the others.
+    public func targets(onlyEnabled: Bool = true) -> ([any BackupTarget], [BackupEngine.TargetResult]) {
+        let config = self.config
         var list: [any BackupTarget] = []
-        var errors: [String] = []
+        var problems: [BackupEngine.TargetResult] = []
 
-        if let folder = cfg.folder, folder.enabled || !onlyEnabled {
+        if let folder = config.folder, folder.enabled || !onlyEnabled {
             list.append(LocalFolderTarget(destination: folder))
         }
-        if let webdav = cfg.webdav, webdav.enabled || !onlyEnabled {
-            let pw = secrets.get(SecretKeys.webDavPassword) ?? ""
+        if let webdav = config.webdav, webdav.enabled || !onlyEnabled {
             do {
-                let target = try WebDavTarget(
+                guard let password = secrets.get(SecretKeys.webDavPassword) else {
+                    throw BackupError.message("The password is missing. Enter it again in the server settings.")
+                }
+                list.append(try WebDavTarget(
                     folderUrl: webdav.url,
                     username: webdav.username,
-                    password: pw,
+                    password: password,
                     pinnedSha256: webdav.pinnedSha256,
                     label: webdav.host
-                )
-                list.append(target)
+                ))
             } catch {
-                errors.append("\(webdav.host): \(error.localizedDescription)")
+                problems.append(.init(label: webdav.host, error: error.localizedDescription))
             }
         }
-        return (list, errors)
+        return (list, problems)
     }
 
     public func backupNow(auto: Bool = false) async -> BackupEngine.Outcome {
-        let (cfg, st) = currentState()
-
-        let (activeTargets, targetErrors) = targets(onlyEnabled: true)
-        if !targetErrors.isEmpty && activeTargets.isEmpty {
-            let errOutcome = BackupEngine.Outcome(
+        guard begin() else {
+            return BackupEngine.Outcome(
                 hash: "",
                 skippedUnchanged: false,
                 fileName: nil,
-                results: targetErrors.map { BackupEngine.TargetResult(label: "Backup", error: $0) }
+                results: [.init(label: "Backup", error: "Another backup is still running.")]
             )
-            recordOutcome(errOutcome)
-            return errOutcome
         }
+        defer { end() }
 
-        let outcome = await engine.run(
+        let (targets, problems) = self.targets(onlyEnabled: true)
+        let status = self.status
+        let ran = await engine.run(
             data: snapshot(),
-            targets: activeTargets,
-            keep: cfg.keep,
+            targets: targets,
+            keep: config.keep,
             force: !auto,
-            lastHash: st.lastHash
+            lastHash: problems.isEmpty ? status.lastHash : nil,
+            hashes: status.hashes ?? [:]
+        )
+        let outcome = problems.isEmpty ? ran : BackupEngine.Outcome(
+            hash: ran.hash,
+            skippedUnchanged: false,
+            fileName: ran.fileName,
+            results: ran.results + problems
         )
         recordOutcome(outcome)
         return outcome
     }
 
+    private func begin() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if isRunning { return false }
+        isRunning = true
+        return true
+    }
+
+    private func end() {
+        lock.lock()
+        defer { lock.unlock() }
+        isRunning = false
+    }
+
+    public func isDue(nowMillis: Int64 = BackupManager.nowMillis()) -> Bool {
+        let (config, status) = locked { ($0.config, $0.status) }
+        guard config.hasDestination, let hours = config.interval.hours else { return false }
+        if status.lastError != nil, let last = status.lastAttemptAt, (0..<Self.pauseAfterFailure).contains(nowMillis - last) { return false }
+        let last = [status.lastCheckedAt, status.lastSuccessAt].compactMap { $0 }.max() ?? 0
+        // A clock that was set back must not stop the backups.
+        return nowMillis - last >= hours * 3_600_000 || nowMillis < last - 3_600_000
+    }
+
     /// Runs an automatic backup if scheduled and due (called on app launch / foreground).
     public func runScheduledIfDue() async {
-        let (cfg, st) = currentState()
+        guard isDue() else { return }
+        if config.webdav?.enabled == true {
+            let connection = await self.network()
+            guard connection.isOnline, !config.wifiOnly || !connection.isExpensive else { return }
+        }
+        _ = await backupNow(auto: true)
+    }
 
-        guard cfg.hasDestination, let hours = cfg.interval.hours else { return }
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let last = [st.lastCheckedAt, st.lastSuccessAt].compactMap { $0 }.max() ?? 0
-        if nowMillis - last >= hours * 3_600_000 {
-            _ = await backupNow(auto: true)
+    public static let currentNetwork: NetworkCheck = {
+        await withCheckedContinuation { done in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                monitor.pathUpdateHandler = nil
+                monitor.cancel()
+                done.resume(returning: (isOnline: path.status == .satisfied, isExpensive: path.isExpensive))
+            }
+            monitor.start(queue: DispatchQueue(label: "GasTracker.network"))
         }
     }
 
     // MARK: - WebDAV setup
 
-    public func hasSavedPassword() -> Bool {
-        secrets.get(SecretKeys.webDavPassword) != nil
+    /// Whether the stored password belongs to this server and user. It must never be sent to another one.
+    public func hasSavedPassword(url: String, username: String) -> Bool {
+        guard let saved = config.webdav, secrets.get(SecretKeys.webDavPassword) != nil,
+              let old = try? WebDavTarget.parse(saved.url), let new = try? WebDavTarget.parse(url)
+        else { return false }
+        return old.host?.lowercased() == new.host?.lowercased() && old.port == new.port
+            && saved.username == username.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public func saveWebDav(url: String, username: String, password: String?, pinnedSha256: String?, enabled: Bool = true) {
-        if let password = password, !password.isEmpty {
-            secrets.put(SecretKeys.webDavPassword, value: password)
+    private func password(typed: String?, url: String, username: String) throws -> String {
+        if let typed, !typed.isEmpty { return typed }
+        guard hasSavedPassword(url: url, username: username), let saved = secrets.get(SecretKeys.webDavPassword) else {
+            throw BackupError.message("Enter the password for this server.")
         }
-        updateConfig { cfg in
-            cfg.webdav = WebDavDestination(
-                url: url.trimmingCharacters(in: .whitespacesAndNewlines),
+        return saved
+    }
+
+    public func saveWebDav(url: String, username: String, password: String?, pinnedSha256: String?, enabled: Bool = true) throws {
+        let address = try WebDavTarget.parse(url).absoluteString
+        let secret = try self.password(typed: password, url: url, username: username)
+        guard secrets.put(SecretKeys.webDavPassword, value: secret) else {
+            throw BackupError.message("The password couldn't be stored on this phone. Unlock it and try again.")
+        }
+        updateConfig { config in
+            config.webdav = WebDavDestination(
+                url: address,
                 username: username.trimmingCharacters(in: .whitespacesAndNewlines),
                 pinnedSha256: pinnedSha256,
                 enabled: enabled
@@ -260,15 +259,14 @@ public final class BackupManager: @unchecked Sendable {
 
     public func removeWebDav() {
         secrets.put(SecretKeys.webDavPassword, value: nil)
-        updateConfig { cfg in cfg.webdav = nil }
+        updateConfig { $0.webdav = nil }
     }
 
     public func testWebDav(url: String, username: String, password: String?, pinnedSha256: String?) async throws -> Int {
-        let pw = (password?.isEmpty == false ? password : nil) ?? secrets.get(SecretKeys.webDavPassword) ?? ""
         let target = try WebDavTarget(
-            folderUrl: url.trimmingCharacters(in: .whitespacesAndNewlines),
+            folderUrl: url,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: pw,
+            password: try self.password(typed: password, url: url, username: username),
             pinnedSha256: pinnedSha256,
             label: "server"
         )
@@ -276,26 +274,19 @@ public final class BackupManager: @unchecked Sendable {
     }
 
     public func inspectCertificate(url: String) async throws -> ServerCertificate {
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsed = URL(string: trimmed), let host = parsed.host, !host.isEmpty else {
-            throw BackupError.message("That isn't a valid address.")
-        }
-        let port = parsed.port ?? 443
-        return try await WebDavTls.fetchCertificate(host: host, port: port)
+        let address = try WebDavTarget.parse(url)
+        return try await WebDavTls.fetchCertificate(host: address.host ?? "", port: address.port ?? 443)
     }
 
     // MARK: - Restore & Undo
 
     public func listBackups() async -> (candidates: [BackupCandidate], problems: [String]) {
-        let (allTargets, setupErrors) = targets(onlyEnabled: false)
+        let (targets, setup) = self.targets(onlyEnabled: false)
         var found: [BackupCandidate] = []
-        var problems = setupErrors
-        for target in allTargets {
+        var problems = setup.map { "\($0.label): \($0.error ?? "")" }
+        for target in targets {
             do {
-                let items = try await target.list()
-                for f in items {
-                    found.append(BackupCandidate(target: target, file: f))
-                }
+                found += try await target.list().map { BackupCandidate(target: target, file: $0) }
             } catch {
                 problems.append("\(target.label): \(error.localizedDescription)")
             }
@@ -305,56 +296,49 @@ public final class BackupManager: @unchecked Sendable {
     }
 
     public func readCandidate(_ candidate: BackupCandidate) async throws -> BackupData {
-        let data = try await candidate.target.read(name: candidate.file.name)
+        try Self.decode(try await candidate.target.read(name: candidate.file.name))
+    }
+
+    public static func decode(_ data: Data) throws -> BackupData {
         guard let text = String(data: data, encoding: .utf8) else {
             throw BackupFormatError.invalid("That backup file couldn't be read as text.")
         }
         return try BackupFormat.decode(text)
     }
 
-    public func hasUndoRestore() -> Bool {
-        let files = (try? FileManager.default.contentsOfDirectory(at: safetyDir, includingPropertiesForKeys: nil)) ?? []
-        return files.contains { $0.pathExtension == "json" }
+    private func safetyCopies() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: safetyDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
+
+    public func hasUndoRestore() -> Bool { !safetyCopies().isEmpty }
 
     /// Restores a backup using Replace or Merge, saving a safety snapshot first for Undo.
     public func restore(_ data: BackupData, mode: RestoreMode = .replace, restoreSettings: Bool = true) throws {
+        guard !data.vehicles.isEmpty else { throw BackupError.message("There is nothing in this backup.") }
         // Save pre-restore safety snapshot (keep last 3)
         try FileManager.default.createDirectory(at: safetyDir, withIntermediateDirectories: true)
-        let stamp = Int64(Date().timeIntervalSince1970 * 1000)
-        let safetyFile = safetyDir.appendingPathComponent("before-restore-\(stamp).json")
-        let snapText = try BackupFormat.encode(snapshot())
-        try Data(snapText.utf8).write(to: safetyFile, options: .atomic)
-        let existingSnaps = ((try? FileManager.default.contentsOfDirectory(at: safetyDir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-        for old in existingSnaps.dropFirst(3) {
-            try? FileManager.default.removeItem(at: old)
-        }
+        let copy = safetyDir.appendingPathComponent("before-restore-\(Self.nowMillis()).json")
+        try Data(BackupFormat.encode(snapshot()).utf8).write(to: copy, options: .atomic)
+        for old in safetyCopies().dropFirst(3) { try? FileManager.default.removeItem(at: old) }
 
         switch mode {
         case .replace:
             repository.replaceAll(vehicles: data.vehicles, fillUps: data.fillUps)
         case .merge:
-            _ = repository.mergeAll(vehicles: data.vehicles, fillUps: data.fillUps)
+            repository.mergeAll(vehicles: data.vehicles, fillUps: data.fillUps)
         }
-
-        if restoreSettings, let p = data.prefs {
-            repository.applyBackupPrefs(p)
-        }
+        if restoreSettings, let prefs = data.prefs { repository.applyBackupPrefs(prefs) }
+        repository.flush()
     }
 
     public func undoRestore() throws -> Bool {
-        let snaps = ((try? FileManager.default.contentsOfDirectory(at: safetyDir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-        guard let latest = snaps.first else { return false }
-        let text = try String(contentsOf: latest, encoding: .utf8)
-        let data = try BackupFormat.decode(text)
+        guard let latest = safetyCopies().first else { return false }
+        let data = try Self.decode(Data(contentsOf: latest))
         repository.replaceAll(vehicles: data.vehicles, fillUps: data.fillUps)
-        if let p = data.prefs {
-            repository.applyBackupPrefs(p)
-        }
+        if let prefs = data.prefs { repository.applyBackupPrefs(prefs) }
+        repository.flush()
         try? FileManager.default.removeItem(at: latest)
         return true
     }

@@ -41,7 +41,22 @@
 		A100002A /* WebDavTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100002A /* WebDavTarget.swift */; };
 		A100002B /* WebDavTls.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100002B /* WebDavTls.swift */; };
 		A100002C /* WebDavXml.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100002C /* WebDavXml.swift */; };
+		A2000001 /* DataFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001 /* DataFile.swift */; };
+		A2000002 /* Lenient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002 /* Lenient.swift */; };
+		A2000003 /* LocalFolderTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000003 /* LocalFolderTarget.swift */; };
+		A4000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B4000001 /* Assets.xcassets */; };
+		A5000001 /* ScreensTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5000001 /* ScreensTest.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		K2000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = I1000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F1000001;
+			remoteInfo = GasTracker;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		C1000001 /* GasTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GasTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -79,10 +94,23 @@
 		B100002A /* WebDavTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/WebDavTarget.swift"; sourceTree = "<group>"; };
 		B100002B /* WebDavTls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/WebDavTls.swift"; sourceTree = "<group>"; };
 		B100002C /* WebDavXml.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/WebDavXml.swift"; sourceTree = "<group>"; };
+		B2000001 /* DataFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/DataFile.swift"; sourceTree = "<group>"; };
+		B2000002 /* Lenient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/Lenient.swift"; sourceTree = "<group>"; };
+		B2000003 /* LocalFolderTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/LocalFolderTarget.swift"; sourceTree = "<group>"; };
+		B4000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		C2000001 /* GasTrackerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GasTrackerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B5000001 /* ScreensTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScreensTest.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		D1000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D2000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -96,6 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				E1000002 /* Sources */,
+				E2000001 /* GasTrackerUITests */,
 				E1000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -114,6 +143,7 @@
 			isa = PBXGroup;
 			children = (
 				C1000001 /* GasTracker.app */,
+				C2000001 /* GasTrackerUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -121,6 +151,7 @@
 		E1000004 /* GasTrackerApp */ = {
 			isa = PBXGroup;
 			children = (
+				B4000001 /* Assets.xcassets */,
 				B1000001 /* AppState.swift */,
 				B1000002 /* GasTrackerApp.swift */,
 				B1000010 /* GasTheme.swift */,
@@ -144,6 +175,9 @@
 		E1000005 /* GasTrackerKit */ = {
 			isa = PBXGroup;
 			children = (
+				B2000003 /* LocalFolderTarget.swift */,
+				B2000002 /* Lenient.swift */,
+				B2000001 /* DataFile.swift */,
 				B1000020 /* AddForm.swift */,
 				B100000A /* Analytics.swift */,
 				B100000D /* Efficiency.swift */,
@@ -168,6 +202,15 @@
 			path = GasTrackerKit;
 			sourceTree = "<group>";
 		};
+		E2000001 /* GasTrackerUITests */ = {
+			isa = PBXGroup;
+			children = (
+				B5000001 /* ScreensTest.swift */,
+			);
+			name = GasTrackerUITests;
+			path = Tests/GasTrackerUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -177,6 +220,7 @@
 			buildPhases = (
 				H1000001 /* Sources */,
 				D1000001 /* Frameworks */,
+				R1000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -186,6 +230,23 @@
 			productName = GasTracker;
 			productReference = C1000001 /* GasTracker.app */;
 			productType = "com.apple.product-type.application";
+		};
+		F2000001 /* GasTrackerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = G2000001 /* Build configuration list for PBXNativeTarget "GasTrackerUITests" */;
+			buildPhases = (
+				H2000001 /* Sources */,
+				D2000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				L2000001 /* PBXTargetDependency */,
+			);
+			name = GasTrackerUITests;
+			productName = GasTrackerUITests;
+			productReference = C2000001 /* GasTrackerUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
@@ -199,6 +260,10 @@
 				TargetAttributes = {
 					F1000001 = {
 						CreatedOnToolsVersion = 15.0;
+					};
+					F2000001 = {
+						CreatedOnToolsVersion = 15.0;
+						TestTargetID = F1000001;
 					};
 				};
 			};
@@ -216,15 +281,30 @@
 			projectRoot = "";
 			targets = (
 				F1000001 /* GasTracker */,
+				F2000001 /* GasTrackerUITests */,
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R1000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A4000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		H1000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A2000003 /* LocalFolderTarget.swift in Sources */,
+				A2000002 /* Lenient.swift in Sources */,
+				A2000001 /* DataFile.swift in Sources */,
 				A1000001 /* AppState.swift in Sources */,
 				A1000002 /* GasTrackerApp.swift in Sources */,
 				A1000010 /* GasTheme.swift in Sources */,
@@ -262,7 +342,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		H2000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A5000001 /* ScreensTest.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		L2000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F1000001 /* GasTracker */;
+			targetProxy = K2000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		J1000001 /* Debug */ = {
@@ -323,7 +419,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = GasTracker;
+				INFOPLIST_FILE = Sources/GasTrackerApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gas Tracker";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -347,7 +444,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = GasTracker;
+				INFOPLIST_FILE = Sources/GasTrackerApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gas Tracker";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -361,6 +459,34 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		J2000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.GasTrackerUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = GasTracker;
+			};
+			name = Debug;
+		};
+		J2000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.GasTrackerUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = GasTracker;
 			};
 			name = Release;
 		};
@@ -381,6 +507,15 @@
 			buildConfigurations = (
 				J1000001 /* Debug */,
 				J1000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		G2000001 /* Build configuration list for PBXNativeTarget "GasTrackerUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				J2000001 /* Debug */,
+				J2000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

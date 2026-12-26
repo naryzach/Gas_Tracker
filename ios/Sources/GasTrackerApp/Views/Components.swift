@@ -35,7 +35,8 @@ public struct ScreenHeader<Subtitle: View, Leading: View, Trailing: View>: View 
                     .tracking(GasType.titleTracking)
                     .foregroundColor(c.ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
                 subtitle
             }
             Spacer(minLength: 0)
@@ -85,7 +86,7 @@ public struct SquareIconButton: View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemName)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.gas(17, .semibold))
                     .foregroundColor(c.ink)
                     .frame(width: 42, height: 42)
                     .background(c.card)
@@ -100,6 +101,7 @@ public struct SquareIconButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityValue(badge ? "On" : "")
     }
 }
 
@@ -136,6 +138,7 @@ public struct CapsLabel: View {
             .font(GasType.capsFont)
             .tracking(GasType.capsTracking)
             .foregroundColor(color ?? c.sub)
+            .accessibilityLabel(text)
     }
 }
 
@@ -155,7 +158,7 @@ public struct GasPill: View {
         let bg = warn ? c.warnBg : (neutral ? c.card : c.soft)
         let fg = warn ? c.warn : (neutral ? c.ink : c.accText)
         Text(text)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.gas(12, .semibold))
             .foregroundColor(fg)
             .lineLimit(1)
             .padding(.horizontal, 9)
@@ -176,7 +179,7 @@ public struct VehicleTabs: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            TabStrip(selected: selectedId) {
                 HStack(spacing: 22) {
                     ForEach(vehicles) { v in
                         let selected = v.id == selectedId
@@ -193,8 +196,9 @@ public struct VehicleTabs: View {
                                         .lineLimit(1)
                                     if v.isElectric {
                                         Image(systemName: "bolt.fill")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(.gas(11, .bold))
                                             .foregroundColor(Color(hex: 0x12B886))
+                                            .accessibilityHidden(true)
                                     }
                                 }
                                 .padding(.top, 10)
@@ -203,14 +207,17 @@ public struct VehicleTabs: View {
                                     .fill(selected ? c.acc : Color.clear)
                                     .frame(height: 3)
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .id(v.id)
                     }
 
                     Button(action: onAdd) {
                         VStack(spacing: 0) {
                             Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .bold))
+                                .font(.gas(17, .bold))
                                 .foregroundColor(c.ink)
                                 .frame(width: 24, height: 21)
                                 .padding(.top, 10)
@@ -230,44 +237,136 @@ public struct VehicleTabs: View {
     }
 }
 
-public struct TextTabs: View {
+/// The tabs "All" and one for each vehicle. nil stands for all of them.
+public struct VehicleFilterTabs: View {
     @Environment(\.gasColors) private var c
-    let labels: [String]
-    let selected: Int
-    let onSelect: (Int) -> Void
+    let vehicles: [Vehicle]
+    @Binding var selectedId: Int64?
 
     public var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            TabStrip(selected: selectedId ?? 0) {
                 HStack(spacing: 22) {
-                    ForEach(Array(labels.enumerated()), id: \.offset) { idx, label in
-                        let on = idx == selected
-                        Button {
-                            onSelect(idx)
-                        } label: {
-                            VStack(spacing: 0) {
-                                Text(label)
-                                    .font(GasType.bodyStrongFont)
-                                    .foregroundColor(on ? c.ink : c.sub)
-                                    .lineLimit(1)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, 11)
-                                Rectangle()
-                                    .fill(on ? c.acc : Color.clear)
-                                    .frame(height: 3)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    tab("All", id: nil)
+                    ForEach(vehicles) { tab($0.name, id: $0.id) }
                 }
                 .padding(.horizontal, ScreenPadding)
             }
             Hairline()
         }
     }
+
+    private func tab(_ label: String, id: Int64?) -> some View {
+        let on = id == selectedId
+        return Button {
+            selectedId = id
+        } label: {
+            VStack(spacing: 0) {
+                Text(label)
+                    .font(GasType.bodyStrongFont)
+                    .foregroundColor(on ? c.ink : c.sub)
+                    .lineLimit(1)
+                    .padding(.top, 10)
+                    .padding(.bottom, 11)
+                Rectangle()
+                    .fill(on ? c.acc : Color.clear)
+                    .frame(height: 3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .id(id ?? 0)
+    }
+}
+
+/// A row that can be moved sideways, and that shows the selected tab.
+private struct TabStrip<Content: View>: View {
+    let selected: Int64?
+    let content: Content
+
+    init(selected: Int64?, @ViewBuilder content: () -> Content) {
+        self.selected = selected
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) { content }
+                .onAppear {
+                    if let selected { proxy.scrollTo(selected) }
+                }
+                .onChange(of: selected) { id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id) }
+                }
+        }
+    }
 }
 
 // MARK: - Inputs & Controls
+
+/// The text fields of a page, in the order in which the keyboard's arrow goes through them.
+public enum InputField: Hashable, CaseIterable, Sendable {
+    // Add a fill-up
+    case volume, price, distance, station, notes
+    // Vehicle
+    case name, make, model, year, tank, odometer
+}
+
+/// Ties a text field to the page's focus, and selects a number that is there already so that typing replaces it.
+private struct FocusLink: ViewModifier {
+    let focus: FocusState<InputField?>.Binding?
+    let field: InputField?
+    var selectsAll = false
+
+    func body(content: Content) -> some View {
+        if let focus, let field {
+            content
+                .focused(focus, equals: field)
+                .onChange(of: focus.wrappedValue == field) { isFocused in
+                    guard isFocused, selectsAll else { return }
+                    DispatchQueue.main.async {
+                        UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+public extension View {
+    /// The number pads have no return key, so the way on is a bar above them.
+    func keyboardBar(_ focus: FocusState<InputField?>.Binding, fields: [InputField], save: (() -> Void)? = nil) -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                let index = focus.wrappedValue.flatMap { fields.firstIndex(of: $0) }
+                Button {
+                    if let index, index > 0 { focus.wrappedValue = fields[index - 1] }
+                } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .disabled((index ?? 0) == 0)
+                .accessibilityLabel("Previous field")
+                Button {
+                    if let index, index + 1 < fields.count { focus.wrappedValue = fields[index + 1] }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .disabled((index ?? fields.count) + 1 >= fields.count)
+                .accessibilityLabel("Next field")
+                Spacer()
+                Button("Done") { focus.wrappedValue = nil }
+                    .fontWeight(save == nil ? .semibold : .regular)
+                if let save {
+                    Button("Save", action: save)
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
 
 public struct ValueRow: View {
     @Environment(\.gasColors) private var c
@@ -277,17 +376,20 @@ public struct ValueRow: View {
     var error: String? = nil
     var placeholder: String = "0.0"
     var unit: String? = nil
+    let focus: FocusState<InputField?>.Binding
+    let field: InputField
 
     public var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.gas(12, .semibold))
                         .foregroundColor(c.sub)
+                        .accessibilityHidden(true)
                     if let line = error ?? hint {
                         Text(line)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.gas(11, error != nil ? .bold : .medium))
                             .foregroundColor(error != nil ? c.warn : c.sub)
                     }
                 }
@@ -297,10 +399,7 @@ public struct ValueRow: View {
                         "",
                         text: Binding(
                             get: { value },
-                            set: { newVal in
-                                let filtered = newVal.filter { $0.isNumber || $0 == "." || $0 == "," }
-                                value = filtered
-                            }
+                            set: { value = InputRules.typedNumber($0) }
                         ),
                         prompt: Text(placeholder)
                             .font(GasType.numInputFont)
@@ -310,7 +409,9 @@ public struct ValueRow: View {
                     .foregroundColor(c.ink)
                     .multilineTextAlignment(.trailing)
                     .keyboardType(.decimalPad)
+                    .minimumScaleFactor(0.7)
                     .frame(width: 148)
+                    .modifier(FocusLink(focus: focus, field: field, selectsAll: true))
                     .accessibilityLabel(label)
 
                     if let unit = unit {
@@ -322,8 +423,11 @@ public struct ValueRow: View {
             }
             .padding(.horizontal, ScreenPadding)
             .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .onTapGesture { focus.wrappedValue = field }
             Hairline()
         }
+        .id(field)
     }
 }
 
@@ -338,48 +442,55 @@ public struct GasTextField: View {
     var error: String? = nil
     var secret: Bool = false
     var plain: Bool = false
+    var focus: FocusState<InputField?>.Binding? = nil
+    var field: InputField? = nil
     @State private var shown: Bool = false
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             CapsLabel(label)
+                .accessibilityHidden(true)
             HStack(alignment: singleLine ? .center : .top, spacing: 8) {
                 Group {
                     if secret && !shown {
                         SecureField(
                             "",
                             text: $value,
-                            prompt: Text(placeholder).foregroundColor(c.sub.opacity(0.7))
+                            prompt: Text(verbatim: placeholder).foregroundColor(c.sub.opacity(0.7))
                         )
                     } else if singleLine {
                         TextField(
                             "",
                             text: $value,
-                            prompt: Text(placeholder).foregroundColor(c.sub.opacity(0.7))
+                            prompt: Text(verbatim: placeholder).foregroundColor(c.sub.opacity(0.7))
                         )
                     } else {
                         TextField(
                             "",
                             text: $value,
-                            prompt: Text(placeholder).foregroundColor(c.sub.opacity(0.7)),
+                            prompt: Text(verbatim: placeholder).foregroundColor(c.sub.opacity(0.7)),
                             axis: .vertical
                         )
                         .lineLimit(3...6)
                     }
                 }
-                .font(.system(size: 16, weight: .medium))
+                .font(.gas(16, .medium))
                 .foregroundColor(c.ink)
                 .keyboardType(keyboardType)
                 .textInputAutocapitalization((secret || plain) ? .never : .sentences)
                 .autocorrectionDisabled(secret || plain)
+                .submitLabel(singleLine ? .done : .return)
+                .modifier(FocusLink(focus: focus, field: field))
+                .accessibilityLabel(label)
 
                 if secret {
                     Button(shown ? "Hide" : "Show") {
                         shown.toggle()
                     }
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.gas(13, .bold))
                     .foregroundColor(c.accText)
                     .buttonStyle(.plain)
+                    .accessibilityLabel(shown ? "Hide the password" : "Show the password")
                 }
             }
             .padding(.horizontal, 14)
@@ -417,7 +528,7 @@ public struct GasSegmented: View {
                     }
                 } label: {
                     Text(label)
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.gas(14, .bold))
                         .foregroundColor(on ? c.bg : c.sub)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -425,8 +536,10 @@ public struct GasSegmented: View {
                         .frame(height: 36)
                         .background(on ? c.ink : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(4)
@@ -451,15 +564,14 @@ public struct GasSwitch: View {
                     .fill(isOn ? (c.isDark ? c.acc : c.ink) : c.line)
                     .frame(width: 50, height: 30)
                 Circle()
-                    .fill(.white)
+                    .fill(isOn && c.isDark ? c.accInk : .white)
                     .frame(width: 24, height: 24)
                     .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
                     .padding(3)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityRepresentation { Toggle(label, isOn: $isOn) }
     }
 }
 
@@ -474,11 +586,11 @@ public struct ToggleRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.gas(14, .semibold))
                     .foregroundColor(c.ink)
                 if let subtitle = subtitle {
                     Text(subtitle)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.gas(11, .medium))
                         .foregroundColor(c.sub)
                 }
             }
@@ -487,6 +599,8 @@ public struct ToggleRow: View {
         }
         .padding(.horizontal, flush ? 0 : ScreenPadding + 4)
         .padding(.vertical, flush ? 4 : 8)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) { isOn.toggle() } }
     }
 }
 
@@ -502,9 +616,10 @@ public struct DisclosureRow: View {
         Button(action: onToggle) {
             HStack(spacing: 8) {
                 Image(systemName: expanded ? "chevron.up" : "plus")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(c.acc)
+                    .font(.gas(14, .bold))
+                    .foregroundColor(c.accText)
                     .frame(width: 18)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(GasType.bodyStrongFont)
                     .foregroundColor(c.ink)
@@ -521,6 +636,8 @@ public struct DisclosureRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(expanded ? "Open" : "Closed")
     }
 }
 
@@ -541,7 +658,7 @@ public struct GasFlowLayout: Layout {
         var usedW: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
+            let sz = Self.size(of: sub, maxWidth: maxW)
             if x > 0 && x + sz.width > maxW {
                 x = 0
                 y += lineH + spacing
@@ -554,14 +671,21 @@ public struct GasFlowLayout: Layout {
         return CGSize(width: min(maxW, usedW), height: y + lineH)
     }
 
+    /// A long name is cut off instead of running out of the screen.
+    private static func size(of view: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        guard ideal.width > maxWidth else { return ideal }
+        return CGSize(width: maxWidth, height: view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil)).height)
+    }
+
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
         var y = bounds.minY
         var lineH: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + sz.width > bounds.maxX {
+            let sz = Self.size(of: sub, maxWidth: bounds.width)
+            if x > bounds.minX && x + sz.width > bounds.maxX + 0.5 {
                 x = bounds.minX
                 y += lineH + spacing
                 lineH = 0
@@ -583,24 +707,26 @@ public struct ChipChoices: View {
     public var body: some View {
         GasFlowLayout(spacing: 8) {
             ForEach(options, id: \.self) { option in
-                let on = option == selected
+                let on = selected.map { option.caseInsensitiveCompare($0) == .orderedSame } ?? false
                 Button {
                     onSelect(on ? nil : option)
                 } label: {
                     Text(option)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.gas(13, .bold))
                         .foregroundColor(on ? c.bg : c.ink)
+                        .lineLimit(1)
                         .padding(.horizontal, 16)
                         .frame(height: 36)
                         .background(on ? c.ink : c.card)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
             if let onAdd = onAdd {
                 Button(action: onAdd) {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.gas(14, .bold))
                         .foregroundColor(c.ink)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
@@ -639,12 +765,13 @@ public struct SummaryBlock: View {
                 HStack(alignment: .lastTextBaseline, spacing: 4) {
                     Text(rightValue)
                         .font(GasType.numMidFont)
-                        .foregroundColor(c.acc)
+                        .foregroundColor(c.accOnBlk)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     if let unit = rightUnit {
                         Text(unit)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(c.acc)
+                            .font(.gas(12, .bold))
+                            .foregroundColor(c.accOnBlk)
                     }
                 }
             }
@@ -670,12 +797,12 @@ public struct HeroBlock: View {
                 Spacer(minLength: 8)
                 if let badge = badge {
                     Text(badge)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(c.accInk)
+                        .font(.gas(12, .semibold))
+                        .foregroundColor(c.accInkOnBlk)
                         .lineLimit(1)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
-                        .background(c.acc)
+                        .background(c.accOnBlk)
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
@@ -721,13 +848,16 @@ public struct PrimaryButton: View {
         Button(action: action) {
             HStack {
                 Text(text)
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .font(.gas(17, .bold, .rounded))
                     .foregroundColor(c.bg)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Spacer()
                 if let icon = icon {
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(c.acc)
+                        .font(.gas(17, .bold))
+                        .foregroundColor(c.accOnInk)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 22)
@@ -892,7 +1022,7 @@ public struct GasBottomBar: View {
                                 .fill(centerDim ? c.card : c.acc)
                                 .frame(width: 54, height: 54)
                             Image(systemName: onAdd ? "checkmark" : "fuelpump.fill")
-                                .font(.system(size: onAdd ? 24 : 22, weight: .bold))
+                                .font(.gas(onAdd ? 24 : 22, .bold))
                                 .foregroundColor(centerDim ? c.sub : c.accInk)
                         }
                     }
@@ -900,8 +1030,9 @@ public struct GasBottomBar: View {
                     .accessibilityLabel(onAdd ? "Save fill-up" : "Add a fill-up")
 
                     Text(onAdd ? "Save" : "Add")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.gas(11, .bold))
                         .foregroundColor(c.ink)
+                        .accessibilityHidden(true)
                 }
                 .offset(y: -26)
             }
@@ -917,12 +1048,13 @@ public struct GasBottomBar: View {
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 19, weight: on ? .bold : .medium))
+                    .font(.gas(19, on ? .bold : .medium))
                     .foregroundColor(tint)
                 Text(tab.label)
                     .font(GasType.tinyFont)
                     .foregroundColor(tint)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Circle()
                     .fill(on ? c.acc : Color.clear)
                     .frame(width: 5, height: 5)
@@ -932,6 +1064,8 @@ public struct GasBottomBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tab.label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -963,12 +1097,19 @@ public struct ToastBannerView: View {
             Text(toast.message)
                 .font(GasType.bodyStrongFont)
                 .foregroundColor(c.bg)
-                .lineLimit(2)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
             if toast.undoAction != nil {
-                Button("Undo", action: onUndo)
-                    .font(GasType.bodyStrongFont)
-                    .foregroundColor(c.acc)
-                    .buttonStyle(.plain)
+                Button(action: onUndo) {
+                    Text("Undo")
+                        .font(GasType.bodyStrongFont)
+                        .foregroundColor(c.accOnInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(-8)
             }
         }
         .padding(.horizontal, 16)
@@ -977,5 +1118,58 @@ public struct ToastBannerView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
         .padding(.horizontal, 20)
+    }
+}
+
+// MARK: - Swipe back
+
+/// iOS switches the swipe from the left edge off when a page hides the navigation bar. This switches it on again.
+public struct SwipeBack: UIViewControllerRepresentable {
+    let isAllowed: () -> Bool
+
+    public func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    public func updateUIViewController(_ controller: Controller, context: Context) { controller.isAllowed = isAllowed }
+
+    public final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var isAllowed: () -> Bool = { true }
+
+        override public func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigationController?.interactivePopGestureRecognizer?.delegate = self
+            navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+        }
+
+        public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1 && isAllowed()
+        }
+    }
+}
+
+// MARK: - Days
+
+public extension CalendarDay {
+    /// "Fri, Dec 25", with the year when it is another one than now.
+    static func headerText(_ day: String) -> String {
+        guard let date = date(from: day) else { return day }
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
+        return date.formatted(isThisYear(day) ? style : style.year())
+    }
+
+    /// "Dec 25", with the year when it is another one than now.
+    static func shortText(_ day: String, withYear: Bool = false) -> String {
+        guard let date = date(from: day) else { return day }
+        let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        return date.formatted(withYear ? style.year() : style)
+    }
+
+    /// "Friday, December 25, 2026"
+    static func longText(_ day: String) -> String {
+        guard let date = date(from: day) else { return day }
+        return date.formatted(date: .complete, time: .omitted)
+    }
+
+    private static func isThisYear(_ day: String) -> Bool {
+        day.prefix(4) == text(from: Date()).prefix(4)
     }
 }

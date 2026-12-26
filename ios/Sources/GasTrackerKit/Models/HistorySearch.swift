@@ -55,21 +55,13 @@ public enum HistorySearch {
         if let notes = fillUp.notes { parts.append(notes) }
         parts.append(fillUp.date)
 
-        if let date = AnalyticsEngine.parseDate(fillUp.date) {
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = TimeZone(secondsFromGMT: 0)!
-            let comps = cal.dateComponents([.year, .month, .day, .weekday], from: date)
-            let df = DateFormatter()
-            df.locale = locale
-            if let m = comps.month, (1...12).contains(m) {
-                parts.append(df.standaloneMonthSymbols?[m - 1] ?? df.monthSymbols[m - 1])
-                parts.append(df.shortStandaloneMonthSymbols?[m - 1] ?? df.shortMonthSymbols[m - 1])
-            }
-            if let d = comps.day { parts.append("\(d)") }
-            if let y = comps.year { parts.append("\(y)") }
-            if let wd = comps.weekday, (1...7).contains(wd) {
-                parts.append(df.standaloneWeekdaySymbols?[wd - 1] ?? df.weekdaySymbols[wd - 1])
-            }
+        if let date = InputRules.dateParts(fillUp.date), let day = AnalyticsEngine.epochDay(fillUp.date) {
+            let names = DateNames.of(locale)
+            parts.append(names.months[date.month - 1])
+            parts.append(names.shortMonths[date.month - 1])
+            parts.append("\(date.day)")
+            parts.append("\(date.year)")
+            parts.append(names.weekdays[AnalyticsEngine.weekday(epochDay: day)])
         }
 
         parts.append(formatter.money(fillUp.cost))
@@ -104,8 +96,12 @@ public enum HistorySearch {
     ) -> Bool {
         let terms = words(query, locale: locale)
         guard !terms.isEmpty else { return true }
-        let text = haystack(fillUp: fillUp, vehicle: vehicle, formatter: formatter, locale: locale)
-        return terms.allSatisfy { text.contains($0) }
+        return matches(text: haystack(fillUp: fillUp, vehicle: vehicle, formatter: formatter, locale: locale), words: terms)
+    }
+
+    /// Whether every word is somewhere in the text that `haystack` made.
+    public static func matches(text: String, words: [String]) -> Bool {
+        words.allSatisfy { text.contains($0) }
     }
 
     public static func matchesFilter(

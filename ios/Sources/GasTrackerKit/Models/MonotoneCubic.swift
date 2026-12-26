@@ -33,7 +33,7 @@ public struct CubicSegment: Equatable, Sendable {
 public enum MonotoneCubic {
     /// Sorts points by x and merges any that share an x position within `minGap` (averaging their y).
     public static func prepare(_ points: [Point2D], minGap: Float = 1e-3) -> [Point2D] {
-        let sorted = points.sorted { $0.x < $1.x }
+        let sorted = points.filter { $0.x.isFinite && $0.y.isFinite }.sorted { $0.x < $1.x }
         var out: [Point2D] = []
         var i = 0
         while i < sorted.count {
@@ -112,7 +112,7 @@ public enum MonotoneCubic {
 
     /// A round step (1, 2, 2.5, 5 or 10 times a power of ten) at or above `raw`.
     public static func niceStep(_ raw: Double) -> Double {
-        guard raw > 0 else { return 1.0 }
+        guard raw > 0, raw.isFinite else { return 1.0 }
         let p = pow(10.0, floor(log10(raw)))
         let frac = raw / p
         let mult: Double
@@ -126,7 +126,7 @@ public enum MonotoneCubic {
 
     /// Multiples of `step` that fall inside `lo...hi` (at most 6 lines).
     public static func gridValues(lo: Double, hi: Double, step: Double) -> [Double] {
-        guard step > 0, hi >= lo else { return [] }
+        guard step > 0, lo.isFinite, hi.isFinite, hi >= lo else { return [] }
         var out: [Double] = []
         var current = ceil(lo / step - 1e-9) * step
         while current <= hi + 1e-9 && out.count < 6 {
@@ -151,7 +151,7 @@ public enum MonotoneCubic {
 
     /// Column index for a touch at `touchX` across `count` columns of width `slot` starting at `left`.
     public static func columnAt(touchX: Float, left: Float, slot: Float, count: Int) -> Int {
-        guard count > 0 && slot > 0 else { return 0 }
+        guard count > 0, slot > 0, touchX.isFinite else { return 0 }
         let idx = Int(floor((touchX - left) / slot))
         return max(0, min(count - 1, idx))
     }
