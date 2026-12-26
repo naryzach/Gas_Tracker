@@ -419,7 +419,6 @@ final class ScreensTest: XCTestCase {
         if button("Close").waitForExistence(timeout: 3) { tap("Close") } else { app.swipeDown(velocity: .fast) }
         Thread.sleep(forTimeInterval: 1.5)
         swipeBack()
-        tap("Add a fill-up")
         XCTAssertTrue(app.textFields["Liters"].waitForExistence(timeout: 5))
         picture("69-metric-form")
         tap("Settings")
@@ -496,8 +495,7 @@ final class ScreensTest: XCTestCase {
         type("test-only", into: "Password")
         app.swipeUp()
         tap("Test connection", scroll: true)
-        XCTAssertTrue(button("Trust this certificate").waitForExistence(timeout: 20))
-        tap("Trust this certificate", scroll: true)
+        // It is the certificate that was trusted before, only under another name.
         XCTAssertTrue(text("Connected.").waitForExistence(timeout: 20))
         picture("78-public-name")
     }
