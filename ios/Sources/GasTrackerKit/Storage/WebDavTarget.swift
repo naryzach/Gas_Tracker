@@ -125,6 +125,8 @@ public final class WebDavTarget: BackupTarget, @unchecked Sendable {
 
     private static let written: Set<Int> = [200, 201, 204]
     private static let deleted: Set<Int> = [200, 202, 204, 404]
+    private static let refused = Set(400..<500)
+    private static let anyAnswer = Set(200..<600)
 
     private func url(_ name: String) -> URL { baseUrl.appendingPathComponent(name, isDirectory: false) }
 
@@ -166,21 +168,25 @@ public final class WebDavTarget: BackupTarget, @unchecked Sendable {
             .map { RemoteBackup(name: $0.name, sizeBytes: $0.size, modifiedMillis: $0.modifiedMillis) }
     }
 
+    /// Not `.part`: Nextcloud refuses names that end like that.
     private static func unfinished(_ name: String) -> String { ".\(name).tmp" }
     private static func isUnfinished(_ name: String) -> Bool { name.hasPrefix(".gas-tracker-backup-") && name.hasSuffix(".tmp") }
 
     public func write(name: String, data: Data) async throws {
         if try await entries(depth: "0") == nil { try await ensureFolder() }
-        // The backup gets its real name only when all of it has arrived.
         let part = url(Self.unfinished(name))
         let target = url(name)
-        try await send(request("PUT", part, contentType: "application/json"), body: data, ok: Self.written)
-        do {
-            try await send(request("MOVE", part, headers: ["Destination": target.absoluteString, "Overwrite": "T"]), ok: Self.written)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // A server that can't rename gets the file directly.
+        // The backup gets its real name only when all of it has arrived. An upload that breaks off ends here.
+        let sent = try await send(
+            request("PUT", part, contentType: "application/json"), body: data, ok: Self.written.union(Self.refused)
+        ).status
+        var isDone = false
+        if Self.written.contains(sent) {
+            let move = request("MOVE", part, headers: ["Destination": target.absoluteString, "Overwrite": "T"])
+            isDone = Self.written.contains(try await send(move, ok: Self.anyAnswer).status)
+        }
+        if !isDone {
+            // Some servers don't take such a name, and some can't rename, for example behind a proxy that changes their address.
             _ = try? await send(request("DELETE", part), ok: Self.deleted)
             try await send(request("PUT", target, contentType: "application/json"), body: data, ok: Self.written)
         }

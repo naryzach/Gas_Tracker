@@ -3,7 +3,8 @@
     python3 webdav_server.py <folder> [port]
 
 It listens on this computer only, for the user "test" with the password "test-only", prints its port and runs until it is
-stopped. A folder called "read-only" refuses to be written to, and one called "no-move" can't rename files.
+stopped. Like Nextcloud it takes no file that is called ".part". A folder called "read-only" refuses to be written to, one
+called "no-move" can't rename files, and one called "no-hidden" takes no names that begin with a dot.
 """
 import base64
 import email.utils
@@ -45,6 +46,9 @@ class Handler(BaseHTTPRequestHandler):
         if path is None:
             return self.answer(403)
         if self.command in ("PUT", "MKCOL", "DELETE", "MOVE") and "/read-only" in self.path:
+            return self.answer(403)
+        name = os.path.basename(path)
+        if self.command == "PUT" and (name.endswith(".part") or ("/no-hidden/" in self.path and name.startswith("."))):
             return self.answer(403)
         getattr(self, "run_" + self.command.lower())(path, body)
 

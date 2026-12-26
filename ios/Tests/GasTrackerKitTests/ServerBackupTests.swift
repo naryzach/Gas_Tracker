@@ -103,18 +103,21 @@ final class ServerBackupTests: XCTestCase {
         XCTAssertEqual(backups.repository.fillUps, [])
     }
 
-    func testAServerThatCanNotRename() async throws {
-        let target = try WebDavTarget(
-            folderUrl: try server().address + "/no-move", username: TestServer.username, password: TestServer.password,
-            pinnedSha256: try await pin(), label: "server"
-        )
-        let name = BackupFormat.fileName()
-        try await target.write(name: name, data: Data("{}".utf8))
-        XCTAssertEqual(try server().files(in: "no-move"), [name])
-        let read = try await target.read(name: name)
-        XCTAssertEqual(read, Data("{}".utf8))
-        try await target.delete(name: name)
-        XCTAssertEqual(try server().files(in: "no-move"), [])
+    func testServersThatCanNotRenameOrTakeNoHiddenNames() async throws {
+        let pin = try await self.pin()
+        for folder in ["no-move", "no-hidden"] {
+            let target = try WebDavTarget(
+                folderUrl: try server().address + "/" + folder, username: TestServer.username, password: TestServer.password,
+                pinnedSha256: pin, label: "server"
+            )
+            let name = BackupFormat.fileName()
+            try await target.write(name: name, data: Data("{}".utf8))
+            XCTAssertEqual(try server().files(in: folder), [name], folder)
+            let read = try await target.read(name: name)
+            XCTAssertEqual(read, Data("{}".utf8))
+            try await target.delete(name: name)
+            XCTAssertEqual(try server().files(in: folder), [], folder)
+        }
     }
 
     func testOldCopiesGoAndOtherFilesStay() async throws {
