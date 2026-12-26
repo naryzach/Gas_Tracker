@@ -184,19 +184,32 @@ public enum WebDavTls {
     }
 
     /// Creates a `URLSession` that trusts system CAs plus at most one exact pinned leaf certificate.
-    public static func makeSession(pinnedSha256: String?) -> URLSession {
+    static func makeSession(pinnedSha256: String?, origin: URL) -> (session: URLSession, trust: PinnedSessionDelegate) {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 180
-        let delegate = PinnedSessionDelegate(pinnedSha256: pinnedSha256)
-        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        // Without an answer for a minute it gives up. An upload over a slow line may still take as long as it needs.
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 3600
+        config.httpCookieStorage = nil
+        let delegate = PinnedSessionDelegate(pinnedSha256: pinnedSha256, origin: origin)
+        return (URLSession(configuration: config, delegate: delegate, delegateQueue: nil), delegate)
     }
 
-    private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
-        let pinnedSha256: String?
+    final class PinnedSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let pinnedSha256: String?
+        private let origin: URL
+        private let lock = NSLock()
+        private var refused = false
 
-        init(pinnedSha256: String?) {
+        init(pinnedSha256: String?, origin: URL) {
             self.pinnedSha256 = pinnedSha256
+            self.origin = origin
+        }
+
+        /// The certificate was the reason why a connection failed.
+        var refusedCertificate: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return refused
         }
 
         func urlSession(
@@ -211,11 +224,28 @@ public enum WebDavTls {
                 return
             }
 
-            if WebDavTls.evaluateServerTrust(trust, pinnedSha256: pinnedSha256) {
+            let isTrusted = WebDavTls.evaluateServerTrust(trust, pinnedSha256: pinnedSha256)
+            lock.lock()
+            refused = !isTrusted
+            lock.unlock()
+            if isTrusted {
                 completionHandler(.useCredential, URLCredential(trust: trust))
             } else {
                 completionHandler(.cancelAuthenticationChallenge, nil)
             }
+        }
+
+        /// The password only goes to the server that the user typed in, so a redirect to another one is not followed.
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let same = request.url?.host == origin.host && request.url?.port == origin.port
+                && request.url?.scheme?.lowercased() == origin.scheme?.lowercased()
+            completionHandler(same ? request : nil)
         }
     }
 }

@@ -8,7 +8,9 @@ public struct ChoicesView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.gasColors) private var c
 
-    @State private var addingTarget: (power: Powertrain, kind: OptionKind)? = nil
+    @State private var showAdd = false
+    @State private var power: Powertrain = .gas
+    @State private var kind: OptionKind = .station
     @State private var inputText: String = ""
 
     public init() {}
@@ -35,8 +37,10 @@ public struct ChoicesView: View {
                                 isCustom: choices.isCustom(power, kind),
                                 showReset: kind != .station && choices.isCustom(power, kind),
                                 onAdd: {
-                                    addingTarget = (power, kind)
+                                    self.power = power
+                                    self.kind = kind
                                     inputText = ""
+                                    showAdd = true
                                 },
                                 onRemove: { item in
                                     state.removeChoice(power: power, kind: kind, item: item)
@@ -54,21 +58,10 @@ public struct ChoicesView: View {
             }
         }
         .background(c.bg)
-        .alert(
-            alertTitle,
-            isPresented: Binding(
-                get: { addingTarget != nil },
-                set: { if !$0 { addingTarget = nil } }
-            )
-        ) {
+        .alert(alertTitle, isPresented: $showAdd) {
             TextField(alertPlaceholder, text: $inputText)
-            Button("Cancel", role: .cancel) { addingTarget = nil }
-            Button("Add") {
-                if let target = addingTarget, !inputText.trimmingCharacters(in: .whitespaces).isEmpty {
-                    state.addChoice(power: target.power, kind: target.kind, text: inputText)
-                }
-                addingTarget = nil
-            }
+            Button("Cancel", role: .cancel) {}
+            Button("Add") { state.addChoice(power: power, kind: kind, text: inputText) }
         }
     }
 
@@ -81,17 +74,15 @@ public struct ChoicesView: View {
     }
 
     private var alertTitle: String {
-        guard let target = addingTarget else { return "Add choice" }
-        switch target.kind {
-        case .station: return "Add \(target.power.stationLabel.lowercased())"
-        case .grade: return "Add \(target.power.gradeLabel.lowercased())"
-        case .rating: return "Add \(target.power.ratingLabel.lowercased())"
+        switch kind {
+        case .station: return "Add \(power.stationLabel.lowercased())"
+        case .grade: return "Add \(power.gradeLabel.lowercased())"
+        case .rating: return "Add \(power.ratingLabel.lowercased())"
         }
     }
 
     private var alertPlaceholder: String {
-        guard let target = addingTarget else { return "" }
-        switch (target.power, target.kind) {
+        switch (power, kind) {
         case (.gas, .station): return "e.g. Costco, Shell"
         case (.electric, .station): return "e.g. Home, Supercharger"
         case (.gas, .grade): return "e.g. E85, Super"
@@ -119,7 +110,7 @@ public struct ChoicesView: View {
                     Spacer()
                     if showReset {
                         Button("Reset", action: onReset)
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.gas(13, .bold))
                             .foregroundColor(c.accText)
                             .buttonStyle(.plain)
                     }
@@ -129,16 +120,17 @@ public struct ChoicesView: View {
                     ForEach(items, id: \.self) { item in
                         HStack(spacing: 4) {
                             Text(item)
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.gas(13, .bold))
                                 .foregroundColor(c.ink)
                                 .lineLimit(1)
                             Button {
                                 onRemove(item)
                             } label: {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.gas(11, .bold))
                                     .foregroundColor(c.sub)
-                                    .frame(width: 24, height: 24)
+                                    .frame(width: 32, height: 36)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove \(item)")
@@ -153,9 +145,9 @@ public struct ChoicesView: View {
                     Button(action: onAdd) {
                         HStack(spacing: 6) {
                             Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.gas(12, .bold))
                             Text("Add")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.gas(13, .bold))
                         }
                         .foregroundColor(c.accText)
                         .padding(.horizontal, 14)
@@ -164,6 +156,7 @@ public struct ChoicesView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Add to \(title)")
                 }
 
                 if items.isEmpty {

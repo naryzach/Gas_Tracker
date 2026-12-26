@@ -15,7 +15,7 @@ public struct CompareView: View {
     private var fmt: GasFormatter { state.formatter }
     private var units: UnitSettings { state.prefs.units }
 
-    private var rows: [VehicleComparison] {
+    private func comparisons() -> [VehicleComparison] {
         let active = state.vehicles.filter { !excludedIds.contains($0.id) }
         return AnalyticsEngine.comparisons(vehicles: active, fillUps: state.fillUps)
     }
@@ -43,6 +43,7 @@ public struct CompareView: View {
     }
 
     public var body: some View {
+        let rows = comparisons()
         VStack(spacing: 0) {
             ScreenHeader(
                 "Compare",
@@ -80,6 +81,7 @@ public struct CompareView: View {
                                 .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
                     .padding(.horizontal, ScreenPadding)
@@ -97,8 +99,8 @@ public struct CompareView: View {
                                 .font(GasType.bodyFont)
                                 .foregroundColor(c.sub)
                         } else {
-                            rankedBarsCard
-                            comparisonTableCard
+                            rankedBarsCard(rows)
+                            comparisonTableCard(rows)
 
                             if rows.contains(where: { $0.vehicle.isElectric }) {
                                 Text("Electric vehicles are compared as miles per gallon equivalent: 33.7 kWh counts as one gallon of gasoline.")
@@ -117,7 +119,7 @@ public struct CompareView: View {
         .background(c.bg)
     }
 
-    private var rankedBarsCard: some View {
+    private func rankedBarsCard(_ rows: [VehicleComparison]) -> some View {
         let lowerWins = (metric == 1) ? !units.efficiency.higherIsBetter : true
         let ranked = rows
             .filter { metricValue($0) != nil }
@@ -140,6 +142,12 @@ public struct CompareView: View {
                     }
                 }
 
+                if ranked.isEmpty {
+                    Text("There is nothing to compare yet. It takes at least two full tanks for each vehicle.")
+                        .font(GasType.bodyFont)
+                        .foregroundColor(c.sub)
+                }
+
                 ForEach(ranked) { row in
                     let frac = min(1.0, max(0.05, (metricValue(row) ?? 0) / maxVal))
                     HStack(spacing: 10) {
@@ -160,61 +168,88 @@ public struct CompareView: View {
                             .foregroundColor(c.ink)
                             .frame(width: 68, alignment: .trailing)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.6)
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.vehicle.name)
+                    .accessibilityValue(metricText(row))
                 }
             }
         }
     }
 
-    private var comparisonTableCard: some View {
+    private func comparisonTableCard(_ rows: [VehicleComparison]) -> some View {
         GasCard(padding: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)) {
-            VStack(spacing: 0) {
-                HStack(alignment: .center) {
-                    Spacer().frame(maxWidth: .infinity)
-                    ForEach(rows) { r in
+            if rows.count > 3 {
+                // There is no room for all of them side by side.
+                ScrollView(.horizontal, showsIndicators: true) {
+                    comparisonTable(rows, labelWidth: 104, columnWidth: 86).padding(.bottom, 8)
+                }
+            } else {
+                comparisonTable(rows, labelWidth: nil, columnWidth: nil)
+            }
+        }
+    }
+
+    private func comparisonTable(_ rows: [VehicleComparison], labelWidth: CGFloat?, columnWidth: CGFloat?) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .bottom, spacing: 6) {
+                Color.clear
+                    .frame(width: labelWidth, height: 1)
+                    .frame(maxWidth: labelWidth ?? .infinity)
+                ForEach(rows) { r in
+                    VStack(spacing: 3) {
                         VehicleArtView(type: r.vehicle.type, color: Color(argb: r.vehicle.color), electric: r.vehicle.isElectric)
                             .frame(width: 38)
-                            .frame(maxWidth: .infinity)
+                        Text(r.vehicle.name)
+                            .font(GasType.tinyFont)
+                            .foregroundColor(c.sub)
+                            .lineLimit(1)
                     }
+                    .frame(width: columnWidth)
+                    .frame(maxWidth: columnWidth ?? .infinity)
                 }
-                .padding(.vertical, 8)
+            }
+            .padding(.vertical, 8)
 
-                compareTableRow(
-                    "Avg \(units.efficiency.label)",
-                    values: rows.map { fmt.efficiencyValue(fmt.efficiencyEquivalentOf(canonical: $0.stats.averageMpg, powertrain: $0.vehicle.powertrain)) }
-                )
-                compareTableRow(
-                    "Avg fill-up",
-                    values: rows.map { r in r.stats.fillUps > 0 ? fmt.money(r.stats.totalSpend / Double(r.stats.fillUps)) : GasFormatter.dash }
-                )
-                compareTableRow(
-                    "Fill-ups",
-                    values: rows.map { "\($0.stats.fillUps)" }
-                )
-                compareTableRow(
-                    "Spent, 12 mo",
-                    values: rows.map { fmt.money($0.yearStats.totalSpend) }
-                )
+            compareTableRow(
+                "Avg \(units.efficiency.label)",
+                rows: rows, labelWidth: labelWidth, columnWidth: columnWidth
+            ) { fmt.efficiencyValue(fmt.efficiencyEquivalentOf(canonical: $0.stats.averageMpg, powertrain: $0.vehicle.powertrain)) }
+            compareTableRow("Avg fill-up", rows: rows, labelWidth: labelWidth, columnWidth: columnWidth) {
+                $0.stats.fillUps > 0 ? fmt.money($0.stats.totalSpend / Double($0.stats.fillUps)) : GasFormatter.dash
+            }
+            compareTableRow("Fill-ups", rows: rows, labelWidth: labelWidth, columnWidth: columnWidth) { "\($0.stats.fillUps)" }
+            compareTableRow("Spent, 12 mo", rows: rows, labelWidth: labelWidth, columnWidth: columnWidth) {
+                fmt.money($0.yearStats.totalSpend)
             }
         }
     }
 
-    private func compareTableRow(_ label: String, values: [String]) -> some View {
+    private func compareTableRow(
+        _ label: String,
+        rows: [VehicleComparison],
+        labelWidth: CGFloat?,
+        columnWidth: CGFloat?,
+        value: @escaping (VehicleComparison) -> String
+    ) -> some View {
         VStack(spacing: 0) {
             Hairline()
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(label)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.gas(12, .semibold))
                     .foregroundColor(c.sub)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(Array(values.enumerated()), id: \.offset) { _, val in
-                    Text(val)
-                        .font(.system(size: 13.5, weight: .bold).monospacedDigit())
+                    .frame(width: labelWidth, alignment: .leading)
+                    .frame(maxWidth: labelWidth ?? .infinity, alignment: .leading)
+                ForEach(rows) { row in
+                    Text(value(row))
+                        .font(.gas(13.5, .bold).monospacedDigit())
                         .foregroundColor(c.ink)
-                        .frame(maxWidth: .infinity, alignment: .center)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: columnWidth)
+                        .frame(maxWidth: columnWidth ?? .infinity, alignment: .center)
+                        .accessibilityLabel("\(row.vehicle.name): \(value(row))")
                 }
             }
             .padding(.vertical, 11)

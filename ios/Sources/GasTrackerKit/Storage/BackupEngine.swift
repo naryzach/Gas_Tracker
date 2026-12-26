@@ -47,7 +47,8 @@ public struct BackupEngine: Sendable {
         targets: [any BackupTarget],
         keep: Int,
         force: Bool,
-        lastHash: String?
+        lastHash: String?,
+        hashes: [String: String] = [:]
     ) async -> Outcome {
         let hash = BackupFormat.contentHash(data)
         if targets.isEmpty {
@@ -73,6 +74,10 @@ public struct BackupEngine: Sendable {
 
         var results: [TargetResult] = []
         for target in targets {
+            if !force, hashes[target.label] == hash {
+                results.append(TargetResult(label: target.label, error: nil))
+                continue
+            }
             do {
                 try await target.write(name: name, data: bytes)
                 // Pruning old copies must never turn a good backup into a failed one.
@@ -83,6 +88,8 @@ public struct BackupEngine: Sendable {
                     }
                 }
                 results.append(TargetResult(label: target.label, error: nil))
+            } catch is CancellationError {
+                results.append(TargetResult(label: target.label, error: "The backup was interrupted. Open the app to try again."))
             } catch {
                 results.append(TargetResult(label: target.label, error: error.localizedDescription))
             }

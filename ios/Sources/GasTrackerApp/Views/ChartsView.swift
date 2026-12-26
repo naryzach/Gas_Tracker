@@ -46,6 +46,14 @@ public struct ChartTip {
         self.value = value
         self.lines = lines
     }
+
+    /// The whole chart for VoiceOver, from the first to the last value.
+    static func spoken(_ tips: [ChartTip?]) -> String {
+        let known = tips.compactMap { $0 }
+        guard let first = known.first, let last = known.last else { return "Chart without values" }
+        if known.count == 1 { return "Chart with one value. \(first.title): \(first.value)" }
+        return "Chart with \(known.count) values, from \(first.title): \(first.value) to \(last.title): \(last.value)"
+    }
 }
 
 /// Interactive smooth monotone-cubic line chart with drag scrub tooltip (ported from Android `Charts.kt`).
@@ -102,7 +110,7 @@ public struct GasLineChart: View {
                         context.stroke(gridPath, with: .color(c.line), lineWidth: 1)
 
                         let labelText = Text(yLabel(v))
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .font(.gas(10, .semibold).monospacedDigit())
                             .foregroundColor(c.sub)
                         context.draw(labelText, at: CGPoint(x: ChartGutter - 6, y: y), anchor: .trailing)
                     }
@@ -174,9 +182,14 @@ public struct GasLineChart: View {
 
                         if let lastLabel = lastLabel, activeIdx == nil {
                             let lbl = Text(lastLabel)
-                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                .font(.gas(12, .bold).monospacedDigit())
                                 .foregroundColor(c.ink)
-                            context.draw(lbl, at: CGPoint(x: min(canvasSize.width - 2, last.x + 2), y: max(8, last.y - 14)), anchor: .trailing)
+                            // Above the line, also where it comes down to the last point.
+                            let right = min(canvasSize.width - 2, last.x + 2)
+                            let left = right - context.resolve(lbl).measure(in: canvasSize).width - 4
+                            let under = allPts.suffix(from: max(0, (allPts.lastIndex { $0.x < left } ?? 0)))
+                            let top = under.map(\.y).min() ?? last.y
+                            context.draw(lbl, at: CGPoint(x: right, y: max(8, top - 14)), anchor: .trailing)
                         }
                     }
 
@@ -209,26 +222,25 @@ public struct GasLineChart: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        guard !tips.isEmpty else { return }
-                        let xs = points.map { Float(plotLeft + plotSpan * CGFloat($0.x)) }
-                        let hasTip = points.indices.map { i in points[i].y != nil && i < tips.count && tips[i] != nil }
-                        selectedIndex = MonotoneCubic.nearestTipIndex(xs: xs, hasTip: hasTip, touchX: Float(drag.location.x))
-                    }
-                    .onEnded { drag in
-                        // If user tapped again on same point with minimal drag, keep or toggle cleanly
-                        if abs(drag.translation.width) < 3 && abs(drag.translation.height) < 3 {
-                            // keep tooltip visible until tapped outside or dragged
-                        }
-                    }
-            )
-            .onTapGesture {
-                selectedIndex = nil
-            }
+            // From a distance on, so that a drag up or down over the chart still scrolls the page.
+            .gesture(DragGesture(minimumDistance: 15).onChanged {
+                selectedIndex = self.index(at: $0.location.x, plotLeft: plotLeft, plotSpan: plotSpan)
+            })
+            .simultaneousGesture(SpatialTapGesture().onEnded {
+                let index = self.index(at: $0.location.x, plotLeft: plotLeft, plotSpan: plotSpan)
+                selectedIndex = selectedIndex == index ? nil : index
+            })
+            .onChange(of: points) { _ in selectedIndex = nil }
         }
         .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ChartTip.spoken(tips))
+    }
+
+    private func index(at x: CGFloat, plotLeft: CGFloat, plotSpan: CGFloat) -> Int? {
+        let xs = points.map { Float(plotLeft + plotSpan * CGFloat($0.x)) }
+        let hasTip = points.indices.map { i in points[i].y != nil && i < tips.count && tips[i] != nil }
+        return MonotoneCubic.nearestTipIndex(xs: xs, hasTip: hasTip, touchX: Float(x))
     }
 }
 
@@ -280,7 +292,7 @@ public struct GasStackedBarChart: View {
                         context.stroke(gridPath, with: .color(c.line), lineWidth: 1)
 
                         let lbl = Text(yLabel(v))
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .font(.gas(10, .semibold).monospacedDigit())
                             .foregroundColor(c.sub)
                         context.draw(lbl, at: CGPoint(x: ChartGutter - 6, y: y), anchor: .trailing)
                     }
@@ -317,21 +329,25 @@ public struct GasStackedBarChart: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        guard !tips.isEmpty, count > 0 else { return }
-                        let col = MonotoneCubic.columnAt(touchX: Float(drag.location.x), left: Float(plotLeft), slot: Float(slot), count: count)
-                        if col < tips.count, tips[col] != nil {
-                            selectedIndex = col
-                        }
-                    }
-            )
-            .onTapGesture {
-                selectedIndex = nil
-            }
+            .gesture(DragGesture(minimumDistance: 15).onChanged {
+                if let month = self.month(at: $0.location.x, plotLeft: plotLeft, slot: slot) { selectedIndex = month }
+            })
+            .simultaneousGesture(SpatialTapGesture().onEnded {
+                let month = self.month(at: $0.location.x, plotLeft: plotLeft, slot: slot)
+                selectedIndex = selectedIndex == month ? nil : month
+            })
+            .onChange(of: count) { _ in selectedIndex = nil }
+            .onChange(of: totals) { _ in selectedIndex = nil }
         }
         .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ChartTip.spoken(tips))
+    }
+
+    private func month(at x: CGFloat, plotLeft: CGFloat, slot: CGFloat) -> Int? {
+        guard count > 0 else { return nil }
+        let column = MonotoneCubic.columnAt(touchX: Float(x), left: Float(plotLeft), slot: Float(slot), count: count)
+        return column >= 0 && column < tips.count && tips[column] != nil ? column : nil
     }
 }
 
@@ -350,10 +366,10 @@ private struct ChartTooltipBubble: View {
 
         VStack(alignment: .leading, spacing: 2) {
             Text(tip.title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.gas(10.5, .semibold))
                 .foregroundColor(c.bg.opacity(0.75))
             Text(tip.value)
-                .font(.system(size: 13.5, weight: .bold).monospacedDigit())
+                .font(.gas(13.5, .bold).monospacedDigit())
                 .foregroundColor(c.bg)
             if !tip.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -363,7 +379,7 @@ private struct ChartTooltipBubble: View {
                                 .fill(line.color)
                                 .frame(width: 7, height: 7)
                             Text(line.text)
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .font(.gas(11, .medium).monospacedDigit())
                                 .foregroundColor(c.bg)
                         }
                     }
@@ -386,27 +402,32 @@ public struct MonthLabelsRow: View {
     let months: [YearMonth]
 
     public var body: some View {
-        let step = months.count <= 12 ? 1 : Int(ceil(Double(months.count) / 6.0))
-        HStack(spacing: 0) {
-            ForEach(Array(months.enumerated()), id: \.offset) { i, ym in
-                let label: String = {
-                    if months.count <= 12 {
-                        return ym.monthName(style: .narrow)
-                    } else if (months.count - 1 - i) % step == 0 {
-                        return "\(ym.monthName(style: .short)) \(String(format: "%02d", ym.year % 100))"
-                    } else {
-                        return ""
-                    }
-                }()
-                Text(label)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(c.sub)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
+        GeometryReader { geo in
+            let slot = geo.size.width / CGFloat(max(1, months.count))
+            // Many months get a label now and then, wide enough to be read, counted back from the newest one.
+            let step = months.count <= 12 ? 1 : max(1, Int((52 / max(slot, 0.1)).rounded(.up)))
+            ForEach(Array(months.enumerated()), id: \.offset) { i, month in
+                if (months.count - 1 - i) % step == 0 {
+                    let center = (CGFloat(i) + 0.5) * slot
+                    Text(label(month))
+                        .font(.gas(10.5, .semibold))
+                        .foregroundColor(c.sub)
+                        .fixedSize()
+                        // The first and the last label stay inside the row.
+                        .position(x: step == 1 ? center : min(max(center, 20), geo.size.width - 14), y: geo.size.height / 2)
+                }
             }
         }
+        .frame(height: 18)
         .padding(.leading, ChartGutter + 8)
         .padding(.trailing, 10)
-        .padding(.top, 6)
+        .padding(.top, 2)
+        .accessibilityHidden(true)
+    }
+
+    private func label(_ month: YearMonth) -> String {
+        if months.count <= 12 { return month.monthName(style: .narrow) }
+        let year = month.year % 100
+        return "\(month.monthName(style: .short)) \(year < 10 ? "0" : "")\(year)"
     }
 }

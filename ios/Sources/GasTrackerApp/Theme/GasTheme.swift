@@ -50,6 +50,11 @@ public struct GasColors: Equatable {
     public let blkSub: Color
     public let warn: Color
     public let warnBg: Color
+    /// The accent on the dark blocks (`blk`), and what is written on it there.
+    public let accOnBlk: Color
+    public let accInkOnBlk: Color
+    /// The accent on an `ink` surface: a dark one by day, a bright one by night.
+    public let accOnInk: Color
 
     public static func resolved(dark: Bool, paletteId: PaletteId) -> GasColors {
         let p = GasPalette.of(paletteId)
@@ -69,7 +74,10 @@ public struct GasColors: Equatable {
                 blkInk: .white,
                 blkSub: Color(hex: 0xA3A39B),
                 warn: Color(hex: 0xFFB86B),
-                warnBg: Color(hex: 0x3A2A14)
+                warnBg: Color(hex: 0x3A2A14),
+                accOnBlk: p.accDark,
+                accInkOnBlk: p.accInkDark,
+                accOnInk: p.accText
             )
         } else {
             return GasColors(
@@ -87,7 +95,10 @@ public struct GasColors: Equatable {
                 blkInk: .white,
                 blkSub: Color(hex: 0xB4B4AC),
                 warn: Color(hex: 0x8A4B00),
-                warnBg: Color(hex: 0xFFF0C9)
+                warnBg: Color(hex: 0xFFF0C9),
+                accOnBlk: p.accDark,
+                accInkOnBlk: p.accInkDark,
+                accOnInk: p.accDark
             )
         }
     }
@@ -154,28 +165,41 @@ public extension EnvironmentValues {
     }
 }
 
+public extension Font {
+    /// The fixed sizes of the design, which grow with the text size that is set on the phone. They stop at a third more,
+    /// because the numbers have to fit beside each other.
+    static func gas(_ size: CGFloat, _ weight: Font.Weight = .medium, _ design: Font.Design = .default) -> Font {
+        #if canImport(UIKit)
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: size)
+        return .system(size: min(scaled, size * 1.35), weight: weight, design: design)
+        #else
+        return .system(size: size, weight: weight, design: design)
+        #endif
+    }
+}
+
 /// Sport typography styles: bold tightly tracked geometric headlines and tabular numerals (`monospacedDigit`).
 public enum GasType {
-    public static let titleFont = Font.system(size: 38, weight: .heavy, design: .rounded)
+    public static var titleFont: Font { .gas(38, .heavy, .rounded) }
     public static let titleTracking: CGFloat = -1.2
 
-    public static let headingFont = Font.system(size: 21, weight: .heavy, design: .rounded)
+    public static var headingFont: Font { .gas(21, .heavy, .rounded) }
     public static let headingTracking: CGFloat = -0.5
 
-    public static let itemTitleFont = Font.system(size: 16, weight: .bold, design: .rounded)
-    public static let bodyFont = Font.system(size: 14, weight: .medium)
-    public static let bodyStrongFont = Font.system(size: 14, weight: .bold)
-    public static let smallFont = Font.system(size: 12, weight: .medium)
-    public static let tinyFont = Font.system(size: 11, weight: .semibold)
-    public static let capsFont = Font.system(size: 11, weight: .semibold)
+    public static var itemTitleFont: Font { .gas(16, .bold, .rounded) }
+    public static var bodyFont: Font { .gas(14, .medium) }
+    public static var bodyStrongFont: Font { .gas(14, .bold) }
+    public static var smallFont: Font { .gas(12, .medium) }
+    public static var tinyFont: Font { .gas(11, .semibold) }
+    public static var capsFont: Font { .gas(11, .semibold) }
     public static let capsTracking: CGFloat = 0.7
 
-    public static let numHeroFont = Font.system(size: 44, weight: .heavy, design: .rounded).monospacedDigit()
-    public static let numBigFont = Font.system(size: 36, weight: .heavy, design: .rounded).monospacedDigit()
-    public static let numMidFont = Font.system(size: 26, weight: .heavy, design: .rounded).monospacedDigit()
-    public static let numInputFont = Font.system(size: 26, weight: .bold, design: .rounded).monospacedDigit()
-    public static let numSmallFont = Font.system(size: 16, weight: .bold, design: .rounded).monospacedDigit()
-    public static let monoFont = Font.system(size: 13, weight: .medium, design: .monospaced)
+    public static var numHeroFont: Font { .gas(44, .heavy, .rounded).monospacedDigit() }
+    public static var numBigFont: Font { .gas(36, .heavy, .rounded).monospacedDigit() }
+    public static var numMidFont: Font { .gas(26, .heavy, .rounded).monospacedDigit() }
+    public static var numInputFont: Font { .gas(26, .bold, .rounded).monospacedDigit() }
+    public static var numSmallFont: Font { .gas(16, .bold, .rounded).monospacedDigit() }
+    public static var monoFont: Font { .gas(13, .medium, .monospaced) }
 }
 
 public extension ThemeMode {

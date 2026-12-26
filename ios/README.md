@@ -26,3 +26,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun xcodebuild \
   CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
   build
 ```
+
+`swift test` also starts `Tests/webdav_server.py`, a small WebDAV server that only this computer can reach, and backs up to it.
+
+`Tests/GasTrackerUITests` goes through the whole app in the simulator and saves a picture of every screen. CI runs it on a large and a small iPhone and keeps the pictures of a pull request as `ios-screens` for a week.
+
+## How the data is stored
+
+Everything is in one file, `Documents/GasTracker/gas_tracker.json`. The app keeps a copy of it from the last start that went well. A file that can't be read is never overwritten: it is moved aside, the copy is used, and the app says so.

@@ -86,6 +86,17 @@ public struct BackupConfig: Codable, Equatable, Sendable {
         self.webdav = webdav
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            interval: c.value(.interval) ?? .off,
+            keep: c.value(.keep) ?? 10,
+            wifiOnly: c.value(.wifiOnly) ?? true,
+            folder: c.value(.folder),
+            webdav: c.value(.webdav)
+        )
+    }
+
     public var hasDestination: Bool {
         (folder?.enabled == true) || (webdav?.enabled == true)
     }
@@ -98,6 +109,8 @@ public struct BackupStatus: Codable, Equatable, Sendable {
     public var lastError: String?
     public var lastHash: String?
     public var lastDestinations: String?
+    /// What each destination has already, by its label, so that a server that is off doesn't fill the folder with copies.
+    public var hashes: [String: String]?
 
     public init(
         lastSuccessAt: Int64? = nil,
@@ -105,7 +118,8 @@ public struct BackupStatus: Codable, Equatable, Sendable {
         lastAttemptAt: Int64? = nil,
         lastError: String? = nil,
         lastHash: String? = nil,
-        lastDestinations: String? = nil
+        lastDestinations: String? = nil,
+        hashes: [String: String]? = nil
     ) {
         self.lastSuccessAt = lastSuccessAt
         self.lastCheckedAt = lastCheckedAt
@@ -113,6 +127,7 @@ public struct BackupStatus: Codable, Equatable, Sendable {
         self.lastError = lastError
         self.lastHash = lastHash
         self.lastDestinations = lastDestinations
+        self.hashes = hashes
     }
 }
 
@@ -216,11 +231,8 @@ public enum BackupText {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
 
-        let timeFmt = DateFormatter()
-        timeFmt.locale = locale
-        timeFmt.timeZone = timeZone
-        timeFmt.dateFormat = "h:mm a"
-        let timeStr = timeFmt.string(from: then)
+        // "14:30" or "2:30 PM", as it is set on the phone
+        let timeStr = text(then, date: .none, time: .short, locale: locale, timeZone: timeZone)
 
         if cal.isDate(then, inSameDayAs: now) {
             return "Today at \(timeStr)"
@@ -229,28 +241,29 @@ public enum BackupText {
            cal.isDate(then, inSameDayAs: yesterday) {
             return "Yesterday at \(timeStr)"
         }
-
-        let thenYear = cal.component(.year, from: then)
-        let nowYear = cal.component(.year, from: now)
-        let dateFmt = DateFormatter()
-        dateFmt.locale = locale
-        dateFmt.timeZone = timeZone
-        if thenYear == nowYear {
-            dateFmt.dateFormat = "MMM d"
-            return "\(dateFmt.string(from: then)) at \(timeStr)"
-        } else {
-            dateFmt.dateFormat = "MMM d, yyyy"
-            return dateFmt.string(from: then)
+        if cal.component(.year, from: then) == cal.component(.year, from: now) {
+            let day = DateFormatter()
+            day.locale = locale
+            day.timeZone = timeZone
+            day.setLocalizedDateFormatFromTemplate("MMMd")
+            return "\(day.string(from: then)) at \(timeStr)"
         }
+        return text(then, date: .medium, time: .none, locale: locale, timeZone: timeZone)
     }
 
     public static func fileTitle(_ name: String, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
-        guard let d = BackupFormat.timeOf(name, timeZone: timeZone) else { return name }
-        let f = DateFormatter()
-        f.locale = locale
-        f.timeZone = timeZone
-        f.dateFormat = "MMM d, yyyy 'at' h:mm a"
-        return f.string(from: d)
+        guard let date = BackupFormat.timeOf(name, timeZone: timeZone) else { return name }
+        return text(date, date: .medium, time: .none, locale: locale, timeZone: timeZone)
+            + " at " + text(date, date: .none, time: .short, locale: locale, timeZone: timeZone)
+    }
+
+    private static func text(_ moment: Date, date: DateFormatter.Style, time: DateFormatter.Style, locale: Locale, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = date
+        formatter.timeStyle = time
+        return formatter.string(from: moment)
     }
 
     public static func size(_ bytes: Int64?) -> String? {

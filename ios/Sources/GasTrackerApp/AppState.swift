@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import UIKit
 #if canImport(GasTrackerKit)
 import GasTrackerKit
 #endif
@@ -16,6 +17,19 @@ public enum AppDestination: Hashable, Sendable {
     case vehicleEdit(Int64?) // nil = new vehicle
     case entryDetail(Int64)
     case entryEdit(Int64)
+
+    var isEntryEdit: Bool {
+        if case .entryEdit = self { return true }
+        return false
+    }
+
+    /// Pages with something typed in, which a swipe must not throw away.
+    var keepsInput: Bool {
+        switch self {
+        case .entryEdit, .vehicleEdit, .backupServer: return true
+        default: return false
+        }
+    }
 }
 
 public enum WebDavTestUi: Equatable {
@@ -50,12 +64,22 @@ public final class AppState: ObservableObject {
     public let backupManager: BackupManager
 
     @Published public var selectedRoute: MainRoute = .add
-    @Published public var navPath: [AppDestination] = []
+    @Published public var navPath: [AppDestination] = [] {
+        didSet {
+            // Also when the page was left with a swipe.
+            if editing != nil, !navPath.contains(where: \.isEntryEdit) { cancelEdit() }
+        }
+    }
 
     @Published public var form: AddForm = AddForm()
     @Published public var showFormErrors: Bool = false
-    @Published public var editingFillUpId: Int64? = nil
+    /// Counts the attempts to save an incomplete form, so that the page can show what is missing.
+    @Published public private(set) var failedSaves = 0
+    /// The fill-up that is being changed.
+    @Published public private(set) var editing: EditedFillUp? = nil
     @Published public var toast: ToastMessage? = nil
+    /// The data could not be read or saved. Shown as an alert.
+    @Published public var problem: DataFile.Problem? = nil
 
     // Backup UI state
     @Published public var backupBusy: Bool = false
@@ -65,9 +89,16 @@ public final class AppState: ObservableObject {
     @Published public var restoreState: RestoreUiState? = nil
 
     private var toastTask: Task<Void, Never>? = nil
+    private var webDavTask: Task<Void, Never>? = nil
+    private var restoreTask: Task<Void, Never>? = nil
+    /// What was typed on the Add page before a fill-up was opened for editing.
+    private var addForm: AddForm? = nil
+    private var dateWasChosen = false
+    private var kept: Derived? = nil
+    private var evaluated: Evaluated? = nil
 
     public init(
-        repository: GasTrackerRepository = GasTrackerRepository(baseDirectory: GasTrackerRepository.defaultLocation()),
+        repository: GasTrackerRepository = GasTrackerRepository(baseDirectory: GasTrackerRepository.defaultLocation(), saveDelay: 0.3),
         secrets: any SecretStore = KeychainSecretStore()
     ) {
         self.repository = repository
@@ -76,10 +107,43 @@ public final class AppState: ObservableObject {
         if let first = repository.selectedVehicleId ?? repository.vehicles.first?.id {
             self.form.vehicleId = first
         }
-        Task { [weak self] in
-            await self?.backupManager.runScheduledIfDue()
-            self?.refresh()
+        repository.onProblem { [weak self] problem in self?.problem = problem }
+    }
+
+    // MARK: - App life cycle
+
+    public func becameActive() {
+        // The app can stay in memory for days.
+        let today = AddForm.todayString()
+        if !dateWasChosen {
+            if editing == nil {
+                if form.date != today { form.date = today }
+            } else {
+                addForm?.date = today
+            }
         }
+        refresh()
+        backUpIfDue()
+    }
+
+    public func leftScreen() {
+        repository.flush()
+    }
+
+    private func backUpIfDue() {
+        guard !backupBusy, backupManager.isDue() else { return }
+        Task {
+            await keepingAwake("Backup") { [backupManager] in await backupManager.runScheduledIfDue() }
+            refresh()
+        }
+    }
+
+    /// Goes on for a while when the app is left before the work is done.
+    private func keepingAwake<T>(_ name: String, _ work: @escaping @Sendable () async -> T) async -> T {
+        let task = Task.detached(priority: .userInitiated) { await work() }
+        let more = UIApplication.shared.beginBackgroundTask(withName: name) { task.cancel() }
+        defer { if more != .invalid { UIApplication.shared.endBackgroundTask(more) } }
+        return await task.value
     }
 
     // MARK: - Derived Data
@@ -102,6 +166,51 @@ public final class AppState: ObservableObject {
         )
     }
 
+    /// What the lists show for all fill-ups. It is worked out once after each change, not for every row.
+    public struct Derived {
+        let revision: Int
+        public let vehicleById: [Int64: Vehicle]
+        public let electricIds: Set<Int64>
+        public let mpg: [Int64: Double]
+        public let outliers: [Int64: OutlierHint]
+        /// Newest first.
+        public let newest: [FillUp]
+        public let stats: [Int64: Stats]
+        public let latestOdometer: [Int64: Double]
+        /// What the search looks through.
+        public let searchText: [Int64: String]
+    }
+
+    public var derived: Derived {
+        let revision = repository.revision
+        if let kept, kept.revision == revision { return kept }
+        let now = repository.snapshot()
+        let formatter = GasFormatter(units: now.prefs.units, currency: now.prefs.currency, locale: .current)
+        let vehicleById = Dictionary(now.vehicles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byVehicle = Dictionary(grouping: now.fillUps, by: \.vehicleId)
+        var latestOdometer: [Int64: Double] = [:]
+        for vehicle in now.vehicles {
+            let last = AddFormLogic.previousOdometer(vehicle: vehicle, fillUps: byVehicle[vehicle.id] ?? [], date: "9999-12-31")
+            if let last { latestOdometer[vehicle.id] = last }
+        }
+        let new = Derived(
+            revision: revision,
+            vehicleById: vehicleById,
+            electricIds: Set(now.vehicles.filter(\.isElectric).map(\.id)),
+            mpg: Efficiency.mpgByFillUp(now.fillUps),
+            outliers: Outliers.checkAll(all: now.fillUps, vehicles: now.vehicles),
+            newest: now.fillUps.sorted { a, b in a.date != b.date ? a.date > b.date : a.id > b.id },
+            stats: byVehicle.mapValues { Stats.compute(for: $0) },
+            latestOdometer: latestOdometer,
+            searchText: Dictionary(
+                now.fillUps.map { ($0.id, HistorySearch.haystack(fillUp: $0, vehicle: vehicleById[$0.vehicleId], formatter: formatter)) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        )
+        kept = new
+        return new
+    }
+
     public func refresh() {
         canUndoRestore = backupManager.hasUndoRestore()
         objectWillChange.send()
@@ -122,6 +231,11 @@ public final class AppState: ObservableObject {
         if !navPath.isEmpty {
             navPath.removeLast()
         }
+    }
+
+    /// Leaves a page, but only while it is still the one on top.
+    public func pop(_ destination: AppDestination) {
+        if navPath.last == destination { navPath.removeLast() }
     }
 
     // MARK: - Add / Edit Form
@@ -150,87 +264,97 @@ public final class AppState: ObservableObject {
             form.rating = nil
             form.station = ""
         }
-        repository.selectVehicle(id: id)
+        if editing == nil { repository.selectVehicle(id: id) }
         refresh()
     }
 
     public func fillUpsExcludingEditing() -> [FillUp] {
-        guard let eid = editingFillUpId else { return fillUps }
-        return fillUps.filter { $0.id != eid }
+        guard let id = editing?.fillUp.id else { return fillUps }
+        return fillUps.filter { $0.id != id }
+    }
+
+    private struct Evaluated {
+        let revision: Int
+        let form: AddForm
+        let editing: EditedFillUp?
+        let result: FormEvaluation
     }
 
     public func evaluateForm() -> FormEvaluation {
-        AddFormLogic.evaluate(
+        let revision = repository.revision
+        if let evaluated, evaluated.revision == revision, evaluated.form == form, evaluated.editing == editing {
+            return evaluated.result
+        }
+        let result = AddFormLogic.evaluate(
             form: form,
             vehicle: effectiveVehicle(),
             fillUps: fillUpsExcludingEditing(),
             units: prefs.units,
-            defaultMode: defaultDistanceMode()
+            defaultMode: defaultDistanceMode(),
+            original: editing
         )
+        evaluated = Evaluated(revision: revision, form: form, editing: editing, result: result)
+        return result
+    }
+
+    public func chooseDate(_ date: Date) {
+        form.date = CalendarDay.text(from: date)
+        if editing == nil { dateWasChosen = form.date != AddForm.todayString() }
     }
 
     public func startEdit(fillUpId: Int64) {
-        guard let f = fillUps.first(where: { $0.id == fillUpId }) else { return }
-        let units = prefs.units
-        let electric = vehicles.first(where: { $0.id == f.vehicleId })?.isElectric == true
-        editingFillUpId = f.id
-        form = AddForm(
-            vehicleId: f.vehicleId,
-            date: f.date,
-            volume: GasFormatter.inputString(electric ? f.gallons : UnitsConverter.volumeOf(gallons: f.gallons, unit: units.volume), decimals: 3),
-            price: GasFormatter.inputString(electric ? f.pricePerGallon : UnitsConverter.priceOf(pricePerGallon: f.pricePerGallon, unit: units.volume), decimals: 3),
-            distanceMode: f.odometerMiles != nil ? .odometer : .trip,
-            trip: GasFormatter.inputString(UnitsConverter.distanceOf(miles: f.tripMiles, unit: units.distance), decimals: 1),
-            odometer: f.odometerMiles.map { GasFormatter.inputString(UnitsConverter.distanceOf(miles: $0, unit: units.distance), decimals: 1) } ?? "",
-            fullTank: f.fullTank,
-            missedPrevious: f.skippedPrevious,
-            station: f.station ?? "",
-            grade: f.grade,
-            rating: f.rating,
-            notes: f.notes ?? "",
-            detailsOpen: f.station != nil || f.grade != nil || f.rating != nil || f.notes != nil || f.skippedPrevious
+        guard editing == nil, let f = fillUps.first(where: { $0.id == fillUpId }) else { return }
+        let opened = EditedFillUp(
+            fillUp: f,
+            electric: vehicles.first(where: { $0.id == f.vehicleId })?.isElectric == true,
+            units: prefs.units
         )
+        addForm = form
+        editing = opened
+        form = opened.form
         showFormErrors = false
         push(.entryEdit(fillUpId))
     }
 
+    /// Whether leaving the edit page would throw something away.
+    public var hasUnsavedEdit: Bool {
+        guard let opened = editing?.form else { return false }
+        var now = form
+        now.detailsOpen = opened.detailsOpen
+        return now != opened
+    }
+
     public func cancelEdit() {
-        guard editingFillUpId != nil else { return }
-        editingFillUpId = nil
-        form = AddForm(vehicleId: effectiveVehicle()?.id ?? 0)
+        guard editing != nil else { return }
+        editing = nil
+        form = addForm ?? AddForm(vehicleId: vehicles.first?.id ?? 0)
+        addForm = nil
         showFormErrors = false
     }
 
-    public func saveFillUp(onEditDone: (() -> Void)? = nil) {
+    public func saveFillUp() {
         let vehicle = effectiveVehicle()
-        let eval = AddFormLogic.evaluate(
-            form: form,
-            vehicle: vehicle,
-            fillUps: fillUpsExcludingEditing(),
-            units: prefs.units,
-            defaultMode: defaultDistanceMode()
-        )
+        let eval = evaluateForm()
         guard let readyFillUp = eval.fillUp else {
             showFormErrors = true
+            failedSaves += 1
+            return
+        }
+        closeKeyboard()
+
+        if let opened = editing {
+            var updated = readyFillUp
+            updated.id = opened.fillUp.id
+            repository.updateFillUp(updated)
+            cancelEdit()
+            pop(.entryEdit(updated.id))
+            showToast("Saved changes")
+            refresh()
             return
         }
 
         let fmt = formatter
-        if let editingId = editingFillUpId {
-            var updated = readyFillUp
-            updated.id = editingId
-            repository.updateFillUp(updated)
-            editingFillUpId = nil
-            form = AddForm(vehicleId: updated.vehicleId)
-            showFormErrors = false
-            showToast("Saved changes")
-            refresh()
-            onEditDone?()
-            return
-        }
-
         let newId = repository.addFillUp(readyFillUp)
-        // Auto-remember typed station in saved stations if user uses custom stations
         var parts = [fmt.money(readyFillUp.cost)]
         if let mpg = eval.mpg {
             parts.append(fmt.efficiencyFull(canonical: mpg, powertrain: vehicle?.powertrain ?? .gas))
@@ -241,8 +365,13 @@ public final class AppState: ObservableObject {
             distanceMode: form.distanceMode,
             detailsOpen: form.detailsOpen
         )
+        dateWasChosen = false
         showFormErrors = false
         refresh()
+    }
+
+    public func closeKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     // MARK: - Toast & Undo
@@ -251,6 +380,7 @@ public final class AppState: ObservableObject {
         toastTask?.cancel()
         let next = ToastMessage(message, undo: undo)
         toast = next
+        UIAccessibility.post(notification: .announcement, argument: message)
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             guard !Task.isCancelled else { return }
@@ -262,13 +392,12 @@ public final class AppState: ObservableObject {
 
     public func performUndo() {
         guard let action = toast?.undoAction else { return }
-        toastTask?.cancel()
-        toast = nil
+        dismissToast()
         switch action {
         case .deleteAddedFillUp(let id):
             repository.deleteFillUp(id: id)
         case .restoreDeletedFillUp(let fillUp):
-            _ = repository.restoreFillUp(fillUp)
+            repository.restoreFillUp(fillUp)
         }
         refresh()
     }
@@ -305,6 +434,35 @@ public final class AppState: ObservableObject {
     public func updateFillUp(_ fillUp: FillUp) {
         repository.updateFillUp(fillUp)
         refresh()
+    }
+
+    /// Reads a CSV file, also one that an older spreadsheet program has written.
+    public func importCsv(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) ?? String(data: data, encoding: .windowsCP1252)
+        else {
+            showToast("Couldn't read that file")
+            return
+        }
+        let outcome = repository.importCsv(text)
+        refresh()
+        switch (outcome.imported, outcome.skipped) {
+        case (0, 0):
+            showToast("No fill-ups were found in that file. Its dates have to look like 2026-03-01.")
+        case (0, let skipped):
+            showToast("Nothing new was imported. \(skipped) row" + (skipped == 1 ? " is" : "s are") + " here already or can't be read.")
+        case (let imported, let skipped):
+            let suffix = skipped > 0 ? " (skipped \(skipped))" : ""
+            showToast("Imported \(imported) fill-up" + (imported == 1 ? "" : "s") + suffix)
+        }
+    }
+
+    public func exportCsv() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gas_tracker_\(AddForm.todayString()).csv")
+        try Data(repository.exportCsv().utf8).write(to: url, options: .atomic)
+        return url
     }
 
     public func deleteFillUp(id: Int64) {
@@ -356,6 +514,7 @@ public final class AppState: ObservableObject {
 
     public func addChoice(power: Powertrain, kind: OptionKind, text: String, selectInForm: Bool = false) {
         guard let cleaned = ChoiceLists.clean(text) else { return }
+        let before = prefs.choices.of(power, kind).count
         repository.updatePrefs { $0.choices = $0.choices.added(power, kind, text: cleaned) }
         if selectInForm {
             let shown = prefs.choices.of(power, kind).first { $0.caseInsensitiveCompare(cleaned) == .orderedSame } ?? cleaned
@@ -364,6 +523,8 @@ public final class AppState: ObservableObject {
             case .rating: form.rating = shown
             case .station: form.station = shown
             }
+        } else if prefs.choices.of(power, kind).count == before {
+            showToast(before >= ChoiceLists.maxItems ? "This list is full. Remove something first." : "\(cleaned) is already in the list.")
         }
         refresh()
     }
@@ -384,7 +545,7 @@ public final class AppState: ObservableObject {
         guard !backupBusy else { return }
         backupBusy = true
         Task {
-            let outcome = await backupManager.backupNow(auto: false)
+            let outcome = await keepingAwake("Backup") { [backupManager] in await backupManager.backupNow(auto: false) }
             backupBusy = false
             refresh()
             if !outcome.attempted {
@@ -415,7 +576,10 @@ public final class AppState: ObservableObject {
     public func chooseBackupFolder(url: URL) {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        guard let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else {
+            showToast("That folder can't be used. Choose another one.")
+            return
+        }
         let label = url.lastPathComponent.isEmpty ? "Backup folder" : url.lastPathComponent
         backupManager.updateConfig {
             $0.folder = FolderDestination(path: url.path, label: label, bookmarkData: bookmark, enabled: true)
@@ -445,21 +609,39 @@ public final class AppState: ObservableObject {
                 username: saved.username,
                 password: "",
                 pinnedSha256: saved.pinnedSha256,
-                hasSavedPassword: backupManager.hasSavedPassword(),
+                hasSavedPassword: backupManager.hasSavedPassword(url: saved.url, username: saved.username),
                 enabled: saved.enabled,
                 exists: true
             )
         } else {
             webDavForm = WebDavFormState()
         }
+        stopWebDavTest()
+    }
+
+    /// For every change of the server page: what was tested before doesn't count any more.
+    public func changeWebDavForm(_ transform: (inout WebDavFormState) -> Void) {
+        let before = webDavForm
+        transform(&webDavForm)
+        guard webDavForm != before else { return }
+        if webDavForm.url != before.url || webDavForm.username != before.username {
+            // The saved password is for that server and user only.
+            webDavForm.hasSavedPassword = backupManager.hasSavedPassword(url: webDavForm.url, username: webDavForm.username)
+        }
+        stopWebDavTest()
+    }
+
+    public func stopWebDavTest() {
+        webDavTask?.cancel()
+        webDavTask = nil
         webDavTest = .idle
     }
 
-    private func webDavAddressProblem() -> String? {
-        let trimmed = webDavForm.url.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "Enter the server's folder address." }
-        if !trimmed.lowercased().hasPrefix("https://") {
-            return "The address must start with https:// so your password is protected."
+    private func webDavProblem() -> String? {
+        do {
+            _ = try WebDavTarget.parse(webDavForm.url)
+        } catch {
+            return error.localizedDescription
         }
         if webDavForm.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Enter the username."
@@ -468,31 +650,40 @@ public final class AppState: ObservableObject {
     }
 
     public func testWebDavConnection() {
-        if let problem = webDavAddressProblem() {
+        closeKeyboard()
+        webDavTask?.cancel()
+        if let problem = webDavProblem() {
             webDavTest = .failed(problem)
             return
         }
         webDavTest = .testing
         let f = webDavForm
-        Task {
+        webDavTask = Task {
+            let result = await Self.test(f, with: backupManager)
+            // Something was changed in the meantime, or the page was left.
+            guard !Task.isCancelled else { return }
+            webDavTest = result
+        }
+    }
+
+    private static func test(_ f: WebDavFormState, with manager: BackupManager) async -> WebDavTestUi {
+        do {
+            let found = try await manager.testWebDav(
+                url: f.url,
+                username: f.username,
+                password: f.password.isEmpty ? nil : f.password,
+                pinnedSha256: f.pinnedSha256
+            )
+            return .ok(backupsFound: found)
+        } catch let error as BackupError where error.isCertificateNotTrusted {
             do {
-                let found = try await backupManager.testWebDav(
-                    url: f.url,
-                    username: f.username,
-                    password: f.password.isEmpty ? nil : f.password,
-                    pinnedSha256: f.pinnedSha256
-                )
-                webDavTest = .ok(backupsFound: found)
-            } catch let err as BackupError where err.isCertificateNotTrusted {
-                do {
-                    let cert = try await backupManager.inspectCertificate(url: f.url)
-                    webDavTest = .askTrust(certificate: cert, changed: f.pinnedSha256 != nil)
-                } catch {
-                    webDavTest = .failed(error.localizedDescription)
-                }
+                let certificate = try await manager.inspectCertificate(url: f.url)
+                return .askTrust(certificate: certificate, changed: f.pinnedSha256 != nil)
             } catch {
-                webDavTest = .failed(error.localizedDescription)
+                return .failed(error.localizedDescription)
             }
+        } catch {
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -502,22 +693,29 @@ public final class AppState: ObservableObject {
     }
 
     public func forgetPinnedCertificate() {
-        webDavForm.pinnedSha256 = nil
-        webDavTest = .idle
+        changeWebDavForm { $0.pinnedSha256 = nil }
     }
 
     public func saveWebDavServer(onSaved: () -> Void) {
-        if let problem = webDavAddressProblem() {
+        closeKeyboard()
+        if let problem = webDavProblem() {
             webDavTest = .failed(problem)
             return
         }
-        backupManager.saveWebDav(
-            url: webDavForm.url,
-            username: webDavForm.username,
-            password: webDavForm.password.isEmpty ? nil : webDavForm.password,
-            pinnedSha256: webDavForm.pinnedSha256,
-            enabled: true
-        )
+        do {
+            try backupManager.saveWebDav(
+                url: webDavForm.url,
+                username: webDavForm.username,
+                password: webDavForm.password.isEmpty ? nil : webDavForm.password,
+                pinnedSha256: webDavForm.pinnedSha256,
+                enabled: webDavForm.enabled
+            )
+        } catch {
+            webDavTest = .failed(error.localizedDescription)
+            return
+        }
+        stopWebDavTest()
+        webDavForm.password = ""
         refresh()
         onSaved()
         showToast("Server saved")
@@ -531,37 +729,48 @@ public final class AppState: ObservableObject {
 
     // MARK: - Restore Flow
 
+    public func closeRestore() {
+        restoreTask?.cancel()
+        restoreTask = nil
+        restoreState = nil
+    }
+
     public func startRestoreFromDestinations() {
+        restoreTask?.cancel()
         restoreState = .loading
-        Task {
+        restoreTask = Task {
             let (candidates, problems) = await backupManager.listBackups()
+            guard !Task.isCancelled else { return }
             restoreState = .choose(candidates: candidates, problems: problems)
         }
     }
 
     public func pickRestoreCandidate(_ candidate: BackupCandidate) {
-        restoreState = .working("Reading the backup…")
-        Task {
-            do {
-                let data = try await backupManager.readCandidate(candidate)
-                let src = "\(BackupText.fileTitle(candidate.file.name)) · \(candidate.target.label)"
-                restoreState = .confirm(data: data, source: src, mode: .replace, restoreSettings: true)
-            } catch {
-                restoreState = .failed(error.localizedDescription)
-            }
-        }
+        let source = "\(BackupText.fileTitle(candidate.file.name)) · \(candidate.target.label)"
+        readBackup(source) { [backupManager] in try await backupManager.readCandidate(candidate) }
     }
 
     public func pickRestoreFile(url: URL) {
+        readBackup(url.lastPathComponent) {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            return try BackupManager.decode(try Data(contentsOf: url))
+        }
+    }
+
+    private func readBackup(_ source: String, _ read: @escaping @Sendable () async throws -> BackupData) {
+        restoreTask?.cancel()
         restoreState = .working("Reading the backup…")
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            let data = try BackupFormat.decode(text)
-            restoreState = .confirm(data: data, source: url.lastPathComponent, mode: .replace, restoreSettings: true)
-        } catch {
-            restoreState = .failed(error.localizedDescription)
+        restoreTask = Task {
+            let next: RestoreUiState
+            do {
+                let data = try await Task.detached(priority: .userInitiated) { try await read() }.value
+                next = .confirm(data: data, source: source, mode: .replace, restoreSettings: true)
+            } catch {
+                next = .failed(error.localizedDescription)
+            }
+            guard !Task.isCancelled else { return }
+            restoreState = next
         }
     }
 
@@ -571,18 +780,28 @@ public final class AppState: ObservableObject {
         do {
             try backupManager.restore(data, mode: mode, restoreSettings: restoreSettings)
             restoreState = nil
-            refresh()
+            forgetFormVehicle()
             let verb = mode == .replace ? "Restored" : "Merged"
-            showToast("\(verb) \(data.fillUps.count) fill-ups and \(data.vehicles.count) vehicles")
+            showToast("\(verb) \(Self.count(data.fillUps.count, "fill-up")) and \(Self.count(data.vehicles.count, "vehicle"))")
         } catch {
             restoreState = .failed("The restore didn't complete: \(error.localizedDescription)")
         }
     }
 
+    nonisolated public static func count(_ n: Int, _ thing: String) -> String { "\(n) \(thing)" + (n == 1 ? "" : "s") }
+
+    /// After a restore the numbers of the vehicles mean other vehicles.
+    private func forgetFormVehicle() {
+        form.vehicleId = repository.selectedVehicleId ?? vehicles.first?.id ?? 0
+        form.grade = nil
+        form.rating = nil
+        refresh()
+    }
+
     public func undoLastRestore() {
         do {
             let ok = try backupManager.undoRestore()
-            refresh()
+            forgetFormVehicle()
             showToast(ok ? "Put back what was here before the restore" : "Nothing to undo")
         } catch {
             showToast("Couldn't undo restore: \(error.localizedDescription)")

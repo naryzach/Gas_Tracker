@@ -8,10 +8,20 @@ public struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.gasColors) private var c
 
-    @State private var showCurrencySheet = false
+    private enum Page: Identifiable {
+        case currency
+        case export(URL)
+
+        var id: String {
+            switch self {
+            case .currency: return "currency"
+            case .export(let url): return url.path
+            }
+        }
+    }
+
+    @State private var page: Page? = nil
     @State private var showImportCsv = false
-    @State private var showExportSheet = false
-    @State private var exportUrl: URL? = nil
     @State private var showDeleteAllAlert = false
 
     public init() {}
@@ -75,7 +85,7 @@ public struct SettingsView: View {
                         state.push(.units)
                     }
                     settingsRow(icon: "dollarsign.circle", title: "Currency", value: "\(prefs.currency.code) · \(prefs.currency.symbol())") {
-                        showCurrencySheet = true
+                        page = .currency
                     }
 
                     sectionLabel("Appearance")
@@ -123,8 +133,12 @@ public struct SettingsView: View {
                     settingsRow(icon: "square.and.arrow.down", title: "Import from CSV", value: nil) {
                         showImportCsv = true
                     }
-                    settingsRow(icon: "square.and.arrow.up", title: "Export to CSV", value: "\(state.fillUps.count) fill-ups") {
-                        prepareCsvExport()
+                    settingsRow(icon: "square.and.arrow.up", title: "Export to CSV", value: AppState.count(state.fillUps.count, "fill-up")) {
+                        do {
+                            page = .export(try state.exportCsv())
+                        } catch {
+                            state.showToast("The file couldn't be written: \(error.localizedDescription)")
+                        }
                     }
                     settingsRow(icon: "trash", title: "Delete all fill-ups", value: nil, danger: true) {
                         showDeleteAllAlert = true
@@ -135,15 +149,17 @@ public struct SettingsView: View {
             }
         }
         .background(c.bg)
-        .sheet(isPresented: $showCurrencySheet) {
-            CurrencyPickerSheet(selectedCode: prefs.currency.code) { code in
-                state.setCurrency(code)
-            }
-            .environment(\.gasColors, c)
-        }
-        .sheet(isPresented: $showExportSheet) {
-            if let url = exportUrl {
+        .sheet(item: $page) { page in
+            switch page {
+            case .currency:
+                CurrencyPickerSheet(selectedCode: prefs.currency.code) { code in
+                    state.setCurrency(code)
+                }
+                .environment(\.gasColors, c)
+            case .export(let url):
                 ActivityShareView(activityItems: [url])
+                    .presentationDetents([.medium, .large])
+                    .ignoresSafeArea()
             }
         }
         .fileImporter(
@@ -151,7 +167,7 @@ public struct SettingsView: View {
             allowedContentTypes: [.commaSeparatedText, .plainText],
             allowsMultipleSelection: false
         ) { result in
-            handleCsvImport(result)
+            if case .success(let urls) = result, let url = urls.first { state.importCsv(from: url) }
         }
         .alert("Delete all fill-ups?", isPresented: $showDeleteAllAlert) {
             Button("Cancel", role: .cancel) {}
@@ -183,11 +199,12 @@ public struct SettingsView: View {
             Button(action: action) {
                 HStack(spacing: 14) {
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.gas(17, .semibold))
                         .foregroundColor(danger ? c.warn : c.ink)
-                        .frame(width: 22)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
                     Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.gas(14, .semibold))
                         .foregroundColor(danger ? c.warn : c.ink)
                     Spacer(minLength: 8)
                     if let value = value {
@@ -195,11 +212,13 @@ public struct SettingsView: View {
                             .font(GasType.bodyFont)
                             .foregroundColor(valueWarn ? c.warn : c.sub)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     if !danger {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.gas(13, .semibold))
                             .foregroundColor(c.sub)
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.horizontal, ScreenPadding + 4)
@@ -207,35 +226,9 @@ public struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(value ?? "")
             Hairline().padding(.leading, ScreenPadding + 4)
-        }
-    }
-
-    private func prepareCsvExport() {
-        let csv = state.repository.exportCsv()
-        let filename = "gas_tracker_\(AddForm.todayString()).csv"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
-        try? csv.write(to: url, atomically: true, encoding: .utf8)
-        exportUrl = url
-        showExportSheet = true
-    }
-
-    private func handleCsvImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            if let text = try? String(contentsOf: url, encoding: .utf8) {
-                let outcome = state.repository.importCsv(text)
-                state.refresh()
-                let suffix = outcome.skipped > 0 ? " (skipped \(outcome.skipped))" : ""
-                state.showToast("Imported \(outcome.imported) fill-up" + (outcome.imported == 1 ? "" : "s") + suffix)
-            } else {
-                state.showToast("Couldn't read that file")
-            }
-        case .failure:
-            state.showToast("Couldn't read that file")
         }
     }
 }
@@ -271,6 +264,7 @@ private struct CurrencyPickerSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                         Hairline().padding(.leading, ScreenPadding)
                     }
                 }
@@ -337,6 +331,7 @@ public struct UnitsView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
 
                     DisclosureRow(title: "Mix and match", summary: "", expanded: customOpen, sidePadding: 4) {
@@ -452,8 +447,10 @@ public struct AppearanceView: View {
                                         .overlay(Circle().stroke(c.line, lineWidth: 1))
 
                                         Text(p.id.label)
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(.gas(13, .bold))
                                             .foregroundColor(c.ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.7)
                                     }
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
@@ -466,6 +463,7 @@ public struct AppearanceView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                     }
@@ -474,7 +472,7 @@ public struct AppearanceView: View {
                         CapsLabel("Preview")
                         HStack(spacing: 10) {
                             Text("Honda")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.gas(13, .bold))
                                 .foregroundColor(c.bg)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
@@ -483,14 +481,14 @@ public struct AppearanceView: View {
                             GasPill("+2.1 MPG")
                             Spacer()
                             Text("31.7")
-                                .font(.system(size: 24, weight: .heavy, design: .rounded).monospacedDigit())
+                                .font(.gas(24, .heavy, .rounded).monospacedDigit())
                                 .foregroundColor(c.acc)
                             ZStack {
                                 Circle()
                                     .fill(c.acc)
                                     .frame(width: 40, height: 40)
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.gas(18, .bold))
                                     .foregroundColor(c.accInk)
                             }
                         }

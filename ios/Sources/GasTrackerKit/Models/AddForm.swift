@@ -64,16 +64,48 @@ public struct AddForm: Equatable, Sendable {
         self.detailsOpen = detailsOpen
     }
 
+    /// The form for changing a saved fill-up.
+    public init(editing fillUp: FillUp, electric: Bool, units: UnitSettings) {
+        let volume = electric ? fillUp.gallons : UnitsConverter.volumeOf(gallons: fillUp.gallons, unit: units.volume)
+        let price = electric ? fillUp.pricePerGallon : UnitsConverter.priceOf(pricePerGallon: fillUp.pricePerGallon, unit: units.volume)
+        func distance(_ miles: Double) -> String {
+            GasFormatter.inputString(UnitsConverter.distanceOf(miles: miles, unit: units.distance), decimals: 1)
+        }
+        self.init(
+            vehicleId: fillUp.vehicleId,
+            date: fillUp.date,
+            volume: GasFormatter.inputString(volume, decimals: 3),
+            price: GasFormatter.inputString(price, decimals: 3),
+            distanceMode: fillUp.odometerMiles != nil ? .odometer : .trip,
+            trip: distance(fillUp.tripMiles),
+            odometer: fillUp.odometerMiles.map(distance) ?? "",
+            fullTank: fillUp.fullTank,
+            missedPrevious: fillUp.skippedPrevious,
+            station: fillUp.station ?? "",
+            grade: fillUp.grade,
+            rating: fillUp.rating,
+            notes: fillUp.notes ?? "",
+            detailsOpen: fillUp.station != nil || fillUp.grade != nil || fillUp.rating != nil || fillUp.notes != nil || fillUp.skippedPrevious
+        )
+    }
+
     public var hasInput: Bool {
         !volume.isEmpty || !price.isEmpty || !trip.isEmpty || !odometer.isEmpty
     }
 
-    public static func todayString() -> String {
-        let fmt = DateFormatter()
-        fmt.calendar = Calendar(identifier: .gregorian)
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: Date())
+    public static func todayString() -> String { CalendarDay.text(from: Date()) }
+}
+
+/// A saved fill-up that is being changed, and the form as it was opened.
+public struct EditedFillUp: Equatable, Sendable {
+    public let fillUp: FillUp
+    public let electric: Bool
+    public let form: AddForm
+
+    public init(fillUp: FillUp, electric: Bool, units: UnitSettings) {
+        self.fillUp = fillUp
+        self.electric = electric
+        self.form = AddForm(editing: fillUp, electric: electric, units: units)
     }
 }
 
@@ -105,12 +137,15 @@ public struct FormEvaluation: Equatable, Sendable {
 
 /// Evaluates `AddForm` into canonical storage units (US gallons & miles, or kWh & miles for EV).
 public enum AddFormLogic {
+    /// - Parameter original: the fill-up that is being changed. What was not touched in its form keeps its exact value: the
+    ///   form shows rounded numbers in the chosen units. `fillUps` are all the others.
     public static func evaluate(
         form: AddForm,
         vehicle: Vehicle?,
         fillUps: [FillUp],
         units: UnitSettings,
-        defaultMode: DistanceMode
+        defaultMode: DistanceMode,
+        original: EditedFillUp? = nil
     ) -> FormEvaluation {
         var errors: [FormField: String] = [:]
         if vehicle == nil {
@@ -119,24 +154,28 @@ public enum AddFormLogic {
 
         let electric = vehicle?.isElectric == true
 
-        let gallons: Double? = InputRules.parseNumber(form.volume).flatMap { raw in
+        let sameKind = original?.electric == electric ? original : nil
+
+        var gallons: Double? = InputRules.parseNumber(form.volume).flatMap { raw in
             let converted = electric ? raw : UnitsConverter.gallonsOf(volume: raw, unit: units.volume)
             return converted > 0 ? converted : nil
         }
+        if let sameKind, sameKind.form.volume == form.volume { gallons = sameKind.fillUp.gallons }
         if gallons == nil {
             errors[.volume] = electric ? "Enter the kWh added" : "Enter the amount of fuel"
         }
 
-        let pricePerGallon: Double? = InputRules.parseNumber(form.price).flatMap { raw in
+        var pricePerGallon: Double? = InputRules.parseNumber(form.price).flatMap { raw in
             guard raw >= 0 else { return nil }
             return electric ? raw : UnitsConverter.pricePerGallonOf(pricePerUnit: raw, unit: units.volume)
         }
+        if let sameKind, sameKind.form.price == form.price { pricePerGallon = sameKind.fillUp.pricePerGallon }
         if pricePerGallon == nil {
             errors[.price] = "Enter the price"
         }
 
         let mode = form.distanceMode ?? defaultMode
-        let previousOdo = vehicle.flatMap { previousOdometer(vehicle: $0, fillUps: fillUps, date: form.date) }
+        let previousOdo = vehicle.flatMap { previousOdometer(vehicle: $0, fillUps: fillUps, date: form.date, before: original?.fillUp.id ?? .max) }
 
         var tripMiles: Double? = nil
         var odometerMiles: Double? = nil
@@ -147,6 +186,7 @@ public enum AddFormLogic {
                 guard raw >= 0 else { return nil }
                 return UnitsConverter.milesOf(distance: raw, unit: units.distance)
             }
+            if let original, original.form.trip == form.trip { tripMiles = original.fillUp.tripMiles }
             if tripMiles == nil {
                 errors[.distance] = "Enter the distance driven (0 or more)"
             }
@@ -155,7 +195,13 @@ public enum AddFormLogic {
                 guard raw > 0 else { return nil }
                 return UnitsConverter.milesOf(distance: raw, unit: units.distance)
             }
-            if let odo = odometerMiles {
+            if let original, original.form.odometer == form.odometer, let odo = original.fillUp.odometerMiles { odometerMiles = odo }
+            if let original, original.fillUp.odometerMiles != nil, original.form.odometer == form.odometer,
+               original.form.date == form.date, original.fillUp.vehicleId == vehicle?.id {
+                // Nothing about the distance has changed, so it stays as it was saved or imported.
+                tripMiles = original.fillUp.tripMiles
+                sinceLast = original.fillUp.tripMiles > 0 ? original.fillUp.tripMiles : nil
+            } else if let odo = odometerMiles {
                 if let prev = previousOdo {
                     if odo <= prev {
                         errors[.odometer] = "Must be higher than the last reading"
@@ -200,7 +246,7 @@ public enum AddFormLogic {
         let mpg: Double?
         if let v = vehicle, let g = gallons, let p = pricePerGallon, let t = tripMiles, form.fullTank, !form.missedPrevious {
             let candidate = FillUp(
-                id: Int64.max,
+                id: original?.fillUp.id ?? .max,
                 vehicleId: v.id,
                 date: normalizedDate,
                 gallons: g,
@@ -209,7 +255,7 @@ public enum AddFormLogic {
                 fullTank: true
             )
             let combined = fillUps.filter { $0.vehicleId == v.id } + [candidate]
-            mpg = Efficiency.mpgByFillUp(combined)[Int64.max]
+            mpg = Efficiency.mpgByFillUp(combined)[candidate.id]
         } else {
             mpg = nil
         }
@@ -224,8 +270,11 @@ public enum AddFormLogic {
         )
     }
 
-    public static func previousOdometer(vehicle: Vehicle, fillUps: [FillUp], date: String) -> Double? {
-        let matching = fillUps.filter { $0.vehicleId == vehicle.id && $0.odometerMiles != nil && $0.date <= date }
+    /// The last reading up to that day. On the day itself only the fill-ups that were logged before `id` count.
+    public static func previousOdometer(vehicle: Vehicle, fillUps: [FillUp], date: String, before id: Int64 = .max) -> Double? {
+        let matching = fillUps.filter {
+            $0.vehicleId == vehicle.id && $0.odometerMiles != nil && ($0.date < date || ($0.date == date && $0.id < id))
+        }
         let latest = matching.max { a, b in
             if a.date != b.date { return a.date < b.date }
             return a.id < b.id

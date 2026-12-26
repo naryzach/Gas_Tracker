@@ -161,6 +161,16 @@ public struct UnitSettings: Codable, Equatable, Sendable {
         self.efficiency = efficiency
         self.electricEfficiency = electricEfficiency ?? ElectricEfficiencyUnit.defaultFor(efficiency)
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            distance: c.value(.distance) ?? .miles,
+            volume: c.value(.volume) ?? .usGallon,
+            efficiency: c.value(.efficiency) ?? .mpgUs,
+            electricEfficiency: c.value(.electricEfficiency)
+        )
+    }
 }
 
 public enum UnitPreset: String, CaseIterable, Identifiable, Sendable {
@@ -207,6 +217,9 @@ public struct CurrencySetting: Codable, Equatable, Hashable, Sendable {
     }
 
     public static let choices: [String] = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "MXN", "INR"]
+
+    /// How many decimals an amount has. There is no hundredth of a yen.
+    public var decimals: Int { ["JPY", "KRW", "VND", "CLP", "ISK"].contains(code.uppercased()) ? 0 : 2 }
 
     public func symbol(locale: Locale = .current) -> String {
         switch code.uppercased() {
@@ -320,6 +333,30 @@ public enum UnitsConverter {
     }
 }
 
+/// Making a formatter is slow, and a long history needs thousands of numbers, so each kind is made once.
+private enum NumberFormatters {
+    private static let lock = NSLock()
+    private static var known: [String: NumberFormatter] = [:]
+
+    static func text(_ value: Double, locale: Locale, minDecimals: Int, maxDecimals: Int) -> String {
+        let key = "\(locale.identifier)|\(minDecimals)|\(maxDecimals)"
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: NumberFormatter
+        if let one = known[key] {
+            formatter = one
+        } else {
+            formatter = NumberFormatter()
+            formatter.locale = locale
+            formatter.numberStyle = .decimal
+            formatter.minimumFractionDigits = minDecimals
+            formatter.maximumFractionDigits = maxDecimals
+            known[key] = formatter
+        }
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.*f", minDecimals, value)
+    }
+}
+
 /// Turns stored canonical values (US gallons, miles, kWh) into formatted text using user's units & currency.
 public struct GasFormatter: Sendable {
     public static let dash = "—"
@@ -341,20 +378,24 @@ public struct GasFormatter: Sendable {
     }
 
     private func number(_ value: Double, minDecimals: Int, maxDecimals: Int) -> String {
-        let nf = NumberFormatter()
-        nf.locale = locale
-        nf.numberStyle = .decimal
-        nf.minimumFractionDigits = minDecimals
-        nf.maximumFractionDigits = maxDecimals
-        return nf.string(from: NSNumber(value: value)) ?? String(format: "%.*f", minDecimals, value)
+        NumberFormatters.text(value, locale: locale, minDecimals: minDecimals, maxDecimals: maxDecimals)
     }
 
     public func money(_ amount: Double) -> String {
-        symbol + number(amount, minDecimals: 2, maxDecimals: 2)
+        symbol + number(amount, minDecimals: currency.decimals, maxDecimals: currency.decimals)
     }
 
     public func axisAmount(_ amount: Double, decimals: Int = 0) -> String {
         symbol + number(amount, minDecimals: decimals, maxDecimals: decimals)
+    }
+
+    /// An amount for the side of a chart, where there is room for about six characters.
+    public func axisLabel(_ amount: Double, decimals: Int = 0) -> String {
+        let sign = symbol.count == 1 ? symbol : ""
+        let size = abs(amount)
+        if size >= 1_000_000 { return sign + number(amount / 1_000_000, minDecimals: 0, maxDecimals: 1) + "M" }
+        if size >= 10_000 { return sign + number(amount / 1_000, minDecimals: 0, maxDecimals: 1) + "k" }
+        return sign + number(amount, minDecimals: decimals, maxDecimals: decimals)
     }
 
     public func priceValue(_ pricePerGallon: Double) -> Double {
@@ -363,7 +404,7 @@ public struct GasFormatter: Sendable {
 
     public func price(_ pricePerGallon: Double) -> String {
         let v = UnitsConverter.priceOf(pricePerGallon: pricePerGallon, unit: units.volume)
-        return symbol + number(v, minDecimals: 2, maxDecimals: 3)
+        return symbol + number(v, minDecimals: currency.decimals, maxDecimals: 3)
     }
 
     public func costPerDistance(_ costPerMile: Double) -> String {
@@ -420,7 +461,7 @@ public struct GasFormatter: Sendable {
     }
 
     public func unitPrice(_ price: Double, powertrain: Powertrain) -> String {
-        powertrain == .electric ? symbol + number(price, minDecimals: 2, maxDecimals: 3) : self.price(price)
+        powertrain == .electric ? symbol + number(price, minDecimals: currency.decimals, maxDecimals: 3) : self.price(price)
     }
 
     public func unitPriceValue(_ price: Double, powertrain: Powertrain) -> Double {
