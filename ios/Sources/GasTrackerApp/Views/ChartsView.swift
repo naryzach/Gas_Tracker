@@ -184,7 +184,12 @@ public struct GasLineChart: View {
                             let lbl = Text(lastLabel)
                                 .font(.gas(12, .bold).monospacedDigit())
                                 .foregroundColor(c.ink)
-                            context.draw(lbl, at: CGPoint(x: min(canvasSize.width - 2, last.x + 2), y: max(8, last.y - 14)), anchor: .trailing)
+                            // Above the line, also where it comes down to the last point.
+                            let right = min(canvasSize.width - 2, last.x + 2)
+                            let left = right - context.resolve(lbl).measure(in: canvasSize).width - 4
+                            let under = allPts.suffix(from: max(0, (allPts.lastIndex { $0.x < left } ?? 0)))
+                            let top = under.map(\.y).min() ?? last.y
+                            context.draw(lbl, at: CGPoint(x: right, y: max(8, top - 14)), anchor: .trailing)
                         }
                     }
 

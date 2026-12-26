@@ -167,8 +167,8 @@ final class ScreensTest: XCTestCase {
             if day % 2 == 0 { add(2, day - 1, 21 + sin(Double(day)) * 2, price + 0.1, 370 + sin(Double(day) * 2) * 25, ["station": "Shell", "grade": "Midgrade"]) }
             add(3, day - 2, 72 + sin(Double(day)) * 9, 0.21, 205 + sin(Double(day)) * 20, ["station": "Home", "grade": "Level 2", "rating": "11 kW"])
         }
-        // This one belongs to the truck.
-        add(1, 2, 22.4, 3.459, 371, ["notes": "On the way to the lake"])
+        // This one belongs to the Civic.
+        add(2, 2, 9.4, 3.459, 312, ["notes": "On the way to the lake"])
         add(4, 60, 14, 3.4, 240, ["fullTank": false])
         data["fillUps"] = rows
         try JSONSerialization.data(withJSONObject: data).write(to: file)
@@ -259,6 +259,7 @@ final class ScreensTest: XCTestCase {
         tap("Odometer")
         type("44000", into: "Odometer now")
         tap("Done")
+        tap("Save fill-up")
         see("Must be higher than the last reading")
         picture("16-odometer-too-low")
         type("45360", into: "Odometer now")
@@ -338,11 +339,10 @@ final class ScreensTest: XCTestCase {
     func testD_Charts() {
         tap("Insights")
         picture("40-insights", after: 1)
-        let chart = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'chart'")).firstMatch
-        if chart.waitForExistence(timeout: 3) {
-            chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
-            picture("41-one-month")
-        }
+        let chart = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Chart with '")).firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 3))
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+        picture("41-one-month")
         app.swipeUp()
         picture("42-insights-2")
         app.swipeUp()
@@ -353,7 +353,7 @@ final class ScreensTest: XCTestCase {
         picture("44-electric", after: 1)
         tap("Period")
         picture("45-periods", after: 1)
-        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'all'")).allElementsBoundByIndex.last?.tap()
+        tap("All time")
         picture("46-all-time", after: 1)
         XCUIDevice.shared.orientation = .landscapeLeft
         picture("47-landscape", after: 1.5)
@@ -407,7 +407,7 @@ final class ScreensTest: XCTestCase {
         tap(button(startingWith: "Stations, grades"), "the choices", scroll: true)
         picture("66-choices", after: 1)
         tap("Add to Saved stations", scroll: true)
-        see("Cancel")
+        XCTAssertTrue(app.alerts.buttons["Cancel"].firstMatch.waitForExistence(timeout: 5))
         app.typeText("Joe's Gas")
         picture("67-add-choice")
         answer("Add")
@@ -485,9 +485,10 @@ final class ScreensTest: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// Not a test, only a question: does the system accept such a certificate for a public name too?
+    /// iOS has stricter rules for public names than for this computer's own one, see Info.plist.
     func testG_PublicName() throws {
         guard let server = ProcessInfo.processInfo.environment["SERVER"] else { throw XCTSkip("There is no server to try") }
+        guard Self.isThisComputer("localtest.me") else { throw XCTSkip("There is no public name for this computer") }
         tap("Settings")
         tap(button(startingWith: "Backup"), "the backup", scroll: true)
         tap(button(startingWith: "Edit"), "the server", scroll: true)
@@ -495,16 +496,21 @@ final class ScreensTest: XCTestCase {
         type("test-only", into: "Password")
         app.swipeUp()
         tap("Test connection", scroll: true)
-        Thread.sleep(forTimeInterval: 8)
-        if button("Trust this certificate").exists {
-            tap("Trust this certificate", scroll: true)
-            Thread.sleep(forTimeInterval: 10)
-        }
+        XCTAssertTrue(button("Trust this certificate").waitForExistence(timeout: 20))
+        tap("Trust this certificate", scroll: true)
+        XCTAssertTrue(text("Connected.").waitForExistence(timeout: 20))
         picture("78-public-name")
-        let words = app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
-        if let folder = ProcessInfo.processInfo.environment["SCREENS"] {
-            try? Data("public name on \(width): \(words)\n".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("note-\(width).txt"))
-        }
+    }
+
+    private static func isThisComputer(_ name: String) -> Bool {
+        var found: UnsafeMutablePointer<addrinfo>?
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        guard getaddrinfo(name, nil, &hints, &found) == 0, let first = found else { return false }
+        defer { freeaddrinfo(found) }
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+        return String(cString: host) == "127.0.0.1"
     }
 
     func testH_LargeLetters() {

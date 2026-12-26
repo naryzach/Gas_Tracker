@@ -311,7 +311,7 @@ public struct HistoryView: View {
                         Text("\(CalendarDay.shortText(f.date)) · \(fmt.amountWithUnit(f.gallons, powertrain: power)) @ \(fmt.unitPrice(f.pricePerGallon, powertrain: power))")
                             .font(GasType.smallFont)
                             .foregroundColor(c.sub)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     Spacer(minLength: 6)
                     VStack(alignment: .trailing, spacing: 3) {
@@ -327,6 +327,7 @@ public struct HistoryView: View {
                             GasPill(power == .electric ? "Partial charge" : "Partial fill", neutral: true)
                         }
                     }
+                    .layoutPriority(1)
                 }
                 .padding(.horizontal, ScreenPadding)
                 .padding(.vertical, 11)
@@ -639,6 +640,7 @@ public struct EntryDetailView: View {
             }
             .padding(.horizontal, ScreenPadding)
         }
+        .statusBarCover()
         .onAppear {
             if !initializedExtras {
                 extrasOpen = f.odometerMiles != nil || f.station != nil || f.grade != nil || f.rating != nil || f.notes != nil || !f.fullTank || f.skippedPrevious

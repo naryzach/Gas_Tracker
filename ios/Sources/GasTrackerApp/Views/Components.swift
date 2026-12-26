@@ -168,6 +168,24 @@ public struct GasPill: View {
     }
 }
 
+public extension View {
+    /// For pages that scroll all the way up: nothing shows through behind the clock.
+    func statusBarCover() -> some View { modifier(StatusBarCover()) }
+}
+
+private struct StatusBarCover: ViewModifier {
+    @Environment(\.gasColors) private var c
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 0)
+                .background(c.bg, ignoresSafeAreaEdges: .top)
+        }
+    }
+}
+
 // MARK: - Tabs
 
 public struct VehicleTabs: View {
@@ -189,7 +207,7 @@ public struct VehicleTabs: View {
                             VStack(spacing: 0) {
                                 HStack(spacing: 7) {
                                     VehicleArtView(type: v.type, color: Color(argb: v.color), electric: false)
-                                        .frame(width: 30)
+                                        .frame(width: 30, height: 17)
                                     Text(v.name)
                                         .font(GasType.bodyStrongFont)
                                         .foregroundColor(selected ? c.ink : c.sub)

@@ -287,6 +287,7 @@ public struct VehicleDetailView: View {
             }
             .padding(.horizontal, ScreenPadding)
         }
+        .statusBarCover()
     }
 
     private func statTile(_ label: String, _ value: String) -> some View {
