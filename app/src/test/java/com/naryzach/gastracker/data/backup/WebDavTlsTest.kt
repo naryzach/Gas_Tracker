@@ -10,13 +10,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.net.InetAddress
-import java.security.KeyStore
-import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -31,20 +25,9 @@ class WebDavTlsTest {
     private val bytesFromClients = AtomicInteger()
 
     @Before fun startHttpsServer() {
-        val store = File(tmp.root, "server.p12")
-        val keytool = File(System.getProperty("java.home"), "bin/keytool" + if (System.getProperty("os.name").orEmpty().startsWith("Windows")) ".exe" else "")
-        val made = ProcessBuilder(
-            keytool.path, "-genkeypair", "-alias", "nas", "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
-            "-storetype", "PKCS12", "-keystore", store.path, "-storepass", "changeit", "-dname", "CN=localhost",
-            "-ext", "san=dns:localhost,ip:127.0.0.1",
-        ).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor()
-        assertEquals("keytool failed", 0, made)
-
-        val keys = KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, "changeit".toCharArray()) } }
-        fingerprint = WebDavTls.fingerprint(keys.getCertificate("nas") as X509Certificate)
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, "changeit".toCharArray()) }
-        val ssl = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
-        listener = ssl.serverSocketFactory.createServerSocket(0, 10, InetAddress.getLoopbackAddress()) as SSLServerSocket
+        val certificate = SelfSigned.make(tmp.root)
+        fingerprint = certificate.fingerprint
+        listener = certificate.listen()
 
         thread(isDaemon = true) {
             while (!listener.isClosed) {

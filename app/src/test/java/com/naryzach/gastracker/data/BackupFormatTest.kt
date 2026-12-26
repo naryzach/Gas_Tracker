@@ -57,6 +57,10 @@ class BackupFormatTest {
         assertTrue(BackupFormat.isBackupName("gas-tracker-backup-2026-10-10-1530 (1).json"))
         assertFalse(BackupFormat.isBackupName("holiday-photos.json"))
         assertFalse(BackupFormat.isBackupName("gas-tracker-backup-notes.txt"))
+        assertFalse(BackupFormat.isBackupName(BackupFormat.unfinishedName(name)))
+        assertTrue(BackupFormat.isUnfinishedName(BackupFormat.unfinishedName(name)))
+        assertFalse(BackupFormat.unfinishedName(name).endsWith("part")) // Nextcloud refuses .part and .filepart
+        assertFalse(BackupFormat.isUnfinishedName(name) || BackupFormat.isUnfinishedName(".holiday-photos.json.tmp"))
         assertEquals(15, BackupFormat.timeOf(name)!!.hour)
     }
 

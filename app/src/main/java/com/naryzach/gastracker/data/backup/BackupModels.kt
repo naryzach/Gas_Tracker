@@ -53,6 +53,9 @@ interface BackupTarget {
     suspend fun write(name: String, bytes: ByteArray)
     suspend fun read(name: String): ByteArray
     suspend fun delete(name: String)
+
+    /** Clears away what uploads that broke off have left behind. */
+    suspend fun removeUnfinished() {}
 }
 
 open class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)

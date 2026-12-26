@@ -72,14 +72,26 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     var canUndoRestore by mutableStateOf(manager.hasUndo())
         private set
 
+    init {
+        // one started before this screen was opened goes on without it
+        viewModelScope.launch {
+            if (manager.isRunningByHand()) {
+                busy = true
+                manager.awaitByHand()
+                busy = false
+            }
+        }
+    }
+
     // ---- backing up ----
 
     fun backupNow(say: (String) -> Unit) {
         if (busy) return
         busy = true
         viewModelScope.launch {
-            val outcome = manager.backupNow(auto = false)
+            val outcome = manager.backUpByHand()
             busy = false
+            if (outcome == null) return@launch // the card at the top says how it went
             say(
                 when {
                     !outcome.attempted -> "Choose where to back up first."

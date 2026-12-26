@@ -44,11 +44,18 @@ object BackupFormat {
 
     private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
     private val NAME = Regex("""^gas-tracker-backup-(\d{4}-\d{2}-\d{2}-\d{4}).*\.json$""")
+    private const val UNFINISHED = ".tmp" // not .part: Nextcloud refuses names that end like that
 
     fun fileName(time: ZonedDateTime): String = "gas-tracker-backup-" + time.format(STAMP) + ".json"
 
     /** True for files this app wrote, so cleanup never touches anything else in the folder. */
     fun isBackupName(name: String): Boolean = NAME.matches(name)
+
+    /** What a backup is called on a server until all of it has arrived, so that one that broke off is never taken for a backup. */
+    fun unfinishedName(name: String): String = ".$name$UNFINISHED"
+
+    fun isUnfinishedName(name: String): Boolean =
+        name.startsWith(".") && name.endsWith(UNFINISHED) && isBackupName(name.removePrefix(".").removeSuffix(UNFINISHED))
 
     fun timeOf(name: String): LocalDateTime? =
         NAME.find(name)?.groupValues?.get(1)?.let { runCatching { LocalDateTime.parse(it, STAMP) }.getOrNull() }

@@ -62,6 +62,31 @@ class BackupManager(
         outcome
     }
 
+    // ---- asked for by hand ----
+
+    /** What came of the last backup started by hand, for the screen that waits for it. */
+    @Volatile internal var byHand: BackupEngine.Outcome? = null
+
+    /** Backs up now, in a job that goes on when the app is left, and returns when that is done. */
+    suspend fun backUpByHand(): BackupEngine.Outcome? {
+        BackupScheduler.startByHand(context, store.config.first())
+        return awaitByHand()
+    }
+
+    /** Waits until the backup started by hand is done. Null if there is none, or if Android has restarted the app in between. */
+    suspend fun awaitByHand(): BackupEngine.Outcome? {
+        BackupScheduler.runningByHand(context).first { !it }
+        return byHand.also { byHand = null }
+    }
+
+    internal suspend fun giveUp(): BackupEngine.Outcome {
+        val outcome = BackupEngine.Outcome("", false, null, listOf(BackupEngine.TargetResult("Backup", "it was interrupted several times. Try again on a good connection and keep the app open.")))
+        store.record(outcome, System.currentTimeMillis())
+        return outcome
+    }
+
+    suspend fun isRunningByHand(): Boolean = BackupScheduler.runningByHand(context).first()
+
     // ---- setting up a server ----
 
     /** Saves the server (and its password, encrypted). A null [password] keeps the one already saved. */

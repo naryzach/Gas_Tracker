@@ -27,7 +27,7 @@ The screenshots use made-up vehicles and data.
 - **Units and currency.** US or imperial gallons, liters, miles or kilometers, and MPG, L/100 km or km/L. Data is stored in US gallons and miles, so changing units never rewrites it.
 - **Appearance.** System, light or dark theme, six accent palettes, and optional wallpaper colors.
 - **CSV import and export.** Settings > Import from CSV and Export to CSV. Files always use US gallons and miles. The old five-column export (vehicle, gallons, miles, price, date) can still be imported.
-- **Backups.** Manual or scheduled (daily or weekly) backups to a folder you pick with Android's file picker, or to a WebDAV server such as a NAS or Nextcloud. Server addresses must be `https://`. The server password is stored encrypted with a key in the Android keystore. The app keeps the 10 most recent backups at each destination. A backup file is JSON.
+- **Backups.** Manual or scheduled (daily or weekly) backups to a folder you pick with Android's file picker, or to a WebDAV server such as a NAS or Nextcloud. Server addresses must be `https://`. The server password is stored encrypted with a key in the Android keystore. The app keeps the 10 most recent backups at each destination. A backup file is JSON. A backup you start by hand goes on when you leave the app or the screen goes off. On a server it is called `.<name>.tmp` until all of it has arrived, so one that broke off never shows up as a backup; the next good backup clears it away.
 
 The app has no accounts, ads or analytics. The only permission it uses for its own purposes is Internet, to reach a WebDAV server you configure. See [docs/privacy-policy.md](docs/privacy-policy.md).
 

@@ -38,6 +38,7 @@ class BackupEngine(private val now: () -> ZonedDateTime = { ZonedDateTime.now() 
                     BackupFormat.namesToPrune(target.list().map { it.name }, keep).forEach { old ->
                         try { target.delete(old) } catch (e: CancellationException) { throw e } catch (e: Exception) { /* leave it */ }
                     }
+                    target.removeUnfinished()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) { /* leave it */ }
