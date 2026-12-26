@@ -148,11 +148,18 @@ public struct HistoryView: View {
                                         .listRowBackground(c.bg)
                                         .listRowSeparator(.hidden)
                                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                            Button(role: .destructive) {
-                                                state.deleteFillUp(id: f.id)
+                                            // Only red, without the role "destructive": with it the system takes the row away
+                                            // on its own. When the fill-ups change in the middle of that, the list can miscount
+                                            // its rows and the app crashes. So the fill-up goes after the swipe has ended.
+                                            Button {
+                                                let id = f.id
+                                                DispatchQueue.main.async {
+                                                    withAnimation { state.deleteFillUp(id: id) }
+                                                }
                                             } label: {
                                                 Label("Delete", systemImage: "trash")
                                             }
+                                            .tint(.red)
                                         }
                                 }
                             } header: {

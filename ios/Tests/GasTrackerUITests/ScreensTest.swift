@@ -279,6 +279,24 @@ final class ScreensTest: XCTestCase {
         XCTAssertTrue(button(startingWith: "Civic, ").waitForExistence(timeout: 5))
         picture("17-history-one", after: 1)
         Thread.sleep(forTimeInterval: 1)
+
+        // Deleting the only fill-up by swipe right after a start ended the app every other time, so it is tried more than once.
+        let only = button(startingWith: "Civic, ")
+        for _ in 0..<5 {
+            app.terminate()
+            app.launch()
+            tap("History")
+            XCTAssertTrue(only.waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1.5)
+            only.swipeLeft()
+            Thread.sleep(forTimeInterval: 0.7)
+            if only.exists, button("Delete").waitForExistence(timeout: 2) { tap("Delete") }
+            see("Deleted fill-up")
+            see("Nothing here yet")
+            tap("Undo")
+            XCTAssertTrue(only.waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1)
+        }
     }
 
     func testC_History() throws {
