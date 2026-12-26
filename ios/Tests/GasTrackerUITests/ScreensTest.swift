@@ -401,7 +401,8 @@ final class ScreensTest: XCTestCase {
         picture("64-theme", after: 1)
         tap("Dark")
         picture("65-dark")
-        tap("Light")
+        // Back to what the device says, which testZ_Dark needs.
+        tap("System")
         back()
         Thread.sleep(forTimeInterval: 1)
         tap(button(startingWith: "Stations, grades"), "the choices", scroll: true)

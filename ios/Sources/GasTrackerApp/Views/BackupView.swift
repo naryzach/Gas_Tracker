@@ -483,7 +483,7 @@ public struct BackupServerView: View {
                             let suffix = found == 0 ? "" : (found == 1 ? " 1 earlier backup is in that folder." : " \(found) earlier backups are in that folder.")
                             Text("Connected.\(suffix)")
                                 .font(GasType.bodyStrongFont)
-                                .foregroundColor(c.accText)
+                                .foregroundColor(c.ink)
                         }
                     case .failed(let msg):
                         Text(msg)
